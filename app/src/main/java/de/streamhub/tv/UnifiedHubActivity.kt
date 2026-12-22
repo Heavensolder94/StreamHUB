@@ -51,6 +51,7 @@ class UnifiedHubActivity : Activity() {
     private var query = ""
     private var channelGroup = ""
     private var limit = 48
+    private var gridOffset = 0
     private var focusTag: String? = null
     private var recent = emptyMap<String,WatchEntry>()
     private lateinit var body: LinearLayout
@@ -140,7 +141,7 @@ class UnifiedHubActivity : Activity() {
         if(tag!=null && (tag.startsWith("item:") || tag.startsWith("nav:") || tag.startsWith("action:"))) focusTag=tag
     }
     private fun open(next: Page) {
-        page=next; detail=null; episodeMode=false; focusTag=null; limit=UnifiedPolicy.pageSize(lowRam)
+        page=next; detail=null; episodeMode=false; focusTag=null; gridOffset=0; limit=UnifiedPolicy.pageSize(lowRam)
         render()
     }
     private fun shell(title: String) {
@@ -224,7 +225,7 @@ class UnifiedHubActivity : Activity() {
         labels.addView(Ui.text(this,m.source,13f,Ui.FOCUS,true),Ui.lp(-1,-2))
         labels.addView(Ui.text(this,m.title,if(lowRam) 28f else 36f,Ui.TEXT,true).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END},Ui.lp(-1,-2))
         if(m.summary.isNotBlank()) labels.addView(Ui.text(this,m.summary,14f,Ui.SOFT).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END},Ui.lp(-1,-2))
-        val b=Ui.primaryButton(this,if(m.kind=="series")"Staffeln & Folgen" else "▶  Ansehen"){remember();showDetail(m)}
+        val b=Ui.primaryButton(this,if(m.kind=="series" && m.direct==null)"Staffeln & Folgen" else "▶  Ansehen"){remember();showDetail(m)}
         b.tag="item:"+m.id
         labels.addView(b,Ui.lp(dp(220),dp(48)).apply{topMargin=dp(12)})
         box.addView(labels,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));body.addView(box,Ui.lp(-1,dp(if(lowRam) 230 else 310)))
@@ -253,14 +254,16 @@ class UnifiedHubActivity : Activity() {
     private fun grid(list:List<Media>) {
         if(list.isEmpty()){notice(if(loading>0)"Katalog wird geladen …" else "Keine passenden Medien in deinen verbundenen Quellen.");return}
         val cols=if(lowRam)3 else 4
-        list.take(limit).chunked(cols).forEach{batch->
+        gridOffset = gridOffset.coerceIn(0, ((list.size-1)/limit)*limit)
+        list.drop(gridOffset).take(limit).chunked(cols).forEach{batch->
             val row=Ui.horizontal(this).apply{clipChildren=false;clipToPadding=false}
             val h=if(page==Page.LIVE)105 else if(lowRam)180 else 230
             batch.forEach{m->row.addView(card(m),LinearLayout.LayoutParams(0,dp(h),1f).apply{rightMargin=dp(12)})}
             repeat(cols-batch.size){row.addView(View(this),LinearLayout.LayoutParams(0,1,1f).apply{rightMargin=dp(12)})}
             body.addView(row,Ui.lp(-1,dp(h+16)))
         }
-        if(list.size>limit)button("Weitere Titel · "+(list.size-limit)){val next=list[limit];limit+=UnifiedPolicy.pageSize(lowRam);focusTag="item:"+next.id;render()}
+        if(gridOffset>0)button("Vorherige Titel"){gridOffset=(gridOffset-limit).coerceAtLeast(0);focusTag="item:"+list[gridOffset].id;render()}
+        if(list.size>gridOffset+limit)button("Weitere Titel · "+(list.size-gridOffset-limit)){gridOffset+=limit;focusTag="item:"+list[gridOffset].id;render()}
     }
     private fun card(m:Media):View {
         val box=FrameLayout(this).apply{background=Ui.bg(Ui.PANEL,12f,context=this@UnifiedHubActivity);clipToOutline=true;tag="item:"+m.id;contentDescription=m.title+", "+m.source}
@@ -288,7 +291,7 @@ class UnifiedHubActivity : Activity() {
         text.addView(Ui.text(this,m.title,28f,Ui.TEXT,true),Ui.lp(-1,-2))
         if(m.summary.isNotBlank())text.addView(Ui.text(this,m.summary,14f,Ui.SOFT),Ui.lp(-1,-2))
         row.addView(text,LinearLayout.LayoutParams(0,-2,1f));body.addView(row,Ui.lp(-1,-2))
-        val primary=button(if(m.kind=="series")"Staffeln & Folgen" else if((recent[m.id]?.positionMs?:0)>10000)"▶ Weiterschauen" else "▶ Abspielen",true){startMedia(m)}
+        val primary=button(if(m.kind=="series" && m.direct==null)"Staffeln & Folgen" else if((recent[m.id]?.positionMs?:0)>10000)"▶ Weiterschauen" else "▶ Abspielen",true){startMedia(m)}
         button(if(watch.get(m.id)?.favorite==true)"♥ Aus meiner Liste entfernen" else "♡ Zu meiner Liste"){watch.setFavorite(m.id,m.title,m.kind);rebuild();showDetail(m)}
         val alternatives=entries.filter{it.id!=m.id && it.kind==m.kind && UnifiedPolicy.searchKey(it.title)==UnifiedPolicy.searchKey(m.title)}.take(12)
         if(alternatives.isNotEmpty()){heading("Weitere Katalogtreffer");notice("Gleicher Titel – Identität und Ausgabe können abweichen.")
@@ -300,14 +303,14 @@ class UnifiedHubActivity : Activity() {
         val all=entries.filter{it.kind=="itv"}
         val groups=all.map{it.group.ifBlank{it.source}}.distinct().sorted()
         button(if(channelGroup.isBlank())"Alle Sender" else channelGroup){val labels=listOf("Alle Sender")+groups
-            AlertDialog.Builder(this).setTitle("Sendergruppe").setItems(labels.toTypedArray()){_,n->channelGroup=if(n==0)"" else labels[n];limit=UnifiedPolicy.pageSize(lowRam);render()}.show()}
+            AlertDialog.Builder(this).setTitle("Sendergruppe").setItems(labels.toTypedArray()){_,n->channelGroup=if(n==0)"" else labels[n];gridOffset=0;limit=UnifiedPolicy.pageSize(lowRam);render()}.show()}
         val filtered=all.filter{channelGroup.isBlank()||it.group==channelGroup||it.source==channelGroup}
         grid(filtered.sortedByDescending{it.native?.m3u?.favorite==true||recent[it.id]?.favorite==true})
     }
     private fun search(){
         val field=EditText(this).apply{setSingleLine(true);hint="Titel oder Sender";setText(query)}
         body.addView(field,Ui.lp(-1,dp(54)))
-        button("Suchen",true){query=field.text.toString().trim();limit=UnifiedPolicy.pageSize(lowRam);render()}
+        button("Suchen",true){query=field.text.toString().trim();gridOffset=0;limit=UnifiedPolicy.pageSize(lowRam);render()}
         if(query.isNotBlank())grid(entries.filter{UnifiedPolicy.matches(it.title,query)})
         else notice("Durchsucht die geladenen IPTV-, Plex-, Feed- und Direktlink-Kataloge gemeinsam.")
     }

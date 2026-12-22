@@ -97,7 +97,7 @@ internal class PlexClient(private val profile: PlexProfile) {
             require(c.responseCode in 200..299) { "Plex HTTP " + c.responseCode }
             if (image) require(c.contentType.orEmpty().startsWith("image/"))
             val max = if (image) 2_500_000 else 5_000_000
-            require(c.contentLengthLong <= max)
+            require(c.contentLength <= max)
             val out = ByteArrayOutputStream()
             c.inputStream.use { input -> val buf = ByteArray(8192); while(true) {
                 val n = input.read(buf); if (n < 0) break

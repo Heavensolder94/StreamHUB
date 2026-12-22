@@ -1,6 +1,7 @@
 package de.streamhub.tv
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.AlertDialog
 import android.os.Handler
 import android.os.Looper
@@ -211,8 +212,11 @@ class LiveTvPlayerActivity : Activity() {
             return
         }
         val buffer = preset()
+        val lowRam = (getSystemService(ACTIVITY_SERVICE) as ActivityManager).isLowRamDevice
+        val maxBuffer = if (lowRam) minOf(buffer.max, 30_000) else buffer.max
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(buffer.min, buffer.max, buffer.startup, buffer.rebuffer)
+            .setBufferDurationsMs(minOf(buffer.min,maxBuffer), maxBuffer, buffer.startup, buffer.rebuffer)
+            .apply { if (lowRam) setTargetBufferBytes(24 * 1024 * 1024) }
             .build()
         val instance = ExoPlayer.Builder(this).setLoadControl(loadControl).build()
         player = instance
@@ -253,8 +257,8 @@ class LiveTvPlayerActivity : Activity() {
             nowPlaying.text = "▶  " + directTitle.ifBlank { "IPTV Stream" }
             playUri(directUrl)
         } else {
-            val stream = channels.find { it.id == currentChannelId } ?: channels.first()
-            play(stream)
+            val stream = if (currentChannelId.isBlank()) channels.firstOrNull() else channels.find { it.id == currentChannelId }
+            if (stream == null) playerStatus("Der ausgewählte Sender ist nicht mehr in der Liste.") else play(stream)
         }
     }
 
