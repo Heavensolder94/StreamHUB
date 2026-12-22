@@ -19,30 +19,31 @@ import android.widget.TextView
 import kotlin.math.min
 
 internal object Ui {
-    const val BG = 0xFF080B12.toInt()
-    const val PANEL = 0xFF171D2B.toInt()
-    const val BLUE = 0xFF6AB7FF.toInt()
+    const val BG = 0xFF0B1017.toInt()
+    const val PANEL = 0xFF161E29.toInt()
+    const val BLUE = 0xFF9CD9E8.toInt()
     const val TEXT = Color.WHITE
-    const val MUTED = 0xFF9AA7BD.toInt()
-    const val SOFT = 0xFFCDD6E6.toInt()
-    const val BORDER = 0xFF273044.toInt()
-    const val FOCUS = 0xFF65D9FF.toInt()
-    const val FOCUS_FILL = 0xFF2388CE.toInt()
+    const val MUTED = 0xFFA0ADBC.toInt()
+    const val SOFT = 0xFFD4DDE4.toInt()
+    const val BORDER = 0xFF2C3946.toInt()
+    const val FOCUS = 0xFF9AF2D6.toInt()
+    const val FOCUS_FILL = 0xFF21634F.toInt()
 
     /** High-contrast DPAD focus treatment shared by all StreamHUB screens. */
-    fun focusCard(card: FrameLayout, radiusDp: Float = 15f, scale: Float = 1.07f,
+    fun focusCard(card: FrameLayout, radiusDp: Float = 15f, scale: Float = 1.055f,
         changed: ((Boolean) -> Unit)? = null) {
         card.isFocusable = true
         card.isClickable = true
         card.setOnFocusChangeListener { view, focused ->
             changed?.invoke(focused)
             card.foreground = if (focused) {
-                bg(0x335AD6FF, radiusDp, FOCUS, card.context).apply {
-                    setStroke(card.context.dp(5), FOCUS)
+                bg(0x159AF2D6, radiusDp, FOCUS, card.context).apply {
+                    setStroke(card.context.dp(4), FOCUS)
                 }
             } else bg(Color.TRANSPARENT, radiusDp, Color.TRANSPARENT, card.context)
+            view.animate().cancel()
             view.animate().scaleX(if (focused) scale else 1f)
-                .scaleY(if (focused) scale else 1f).setDuration(145).start()
+                .scaleY(if (focused) scale else 1f).setDuration(165).start()
             view.elevation = if (focused) card.context.dp(26).toFloat() else 0f
         }
         card.foreground = bg(Color.TRANSPARENT, radiusDp, Color.TRANSPARENT, card.context)
@@ -73,23 +74,51 @@ internal object Ui {
             typeface = Typeface.create(if (bold) "sans-serif-medium" else "sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
         }
 
-    fun button(context: Context, label: String, compact: Boolean = false, onClick: () -> Unit): TextView {
-        val button = text(context, label, if (compact) 13f else 16f, TEXT, true)
+    fun button(context: Context, label: String, compact: Boolean = false, onClick: () -> Unit): TextView =
+        actionButton(context, label, compact, false, false, false, onClick)
+
+    fun primaryButton(context: Context, label: String, onClick: () -> Unit): TextView =
+        actionButton(context, label, false, true, false, false, onClick)
+
+    fun navButton(context: Context, label: String, selected: Boolean, onClick: () -> Unit): TextView =
+        actionButton(context, label, true, false, true, selected, onClick)
+
+    private fun actionButton(context: Context, label: String, compact: Boolean,
+        primary: Boolean, navigation: Boolean, selected: Boolean, onClick: () -> Unit): TextView {
+        val button = text(context, label, if (compact) 14f else 16f, TEXT, true)
         button.isFocusable = true
         button.isClickable = true
-        button.gravity = Gravity.CENTER
-        button.setPadding(context.dp(if (compact) 16 else 20), context.dp(8), context.dp(if (compact) 16 else 20), context.dp(8))
-        button.background = bg(PANEL, 11f, BORDER, context)
+        button.gravity = if (navigation) Gravity.CENTER_VERTICAL or Gravity.START else Gravity.CENTER
+        button.maxLines = if (navigation) 1 else 2
+        button.ellipsize = android.text.TextUtils.TruncateAt.END
+        button.setPadding(context.dp(12), context.dp(5), context.dp(12), context.dp(5))
+        fun paint(focused: Boolean) {
+            val fill = when {
+                focused && primary -> Color.WHITE
+                focused -> FOCUS
+                primary -> FOCUS
+                selected -> 0xFF244339.toInt()
+                navigation -> Color.TRANSPARENT
+                else -> PANEL
+            }
+            val stroke = when {
+                focused -> Color.WHITE
+                selected -> FOCUS
+                navigation -> Color.TRANSPARENT
+                else -> BORDER
+            }
+            button.background = bg(fill, 9f, stroke, context).apply {
+                setStroke(context.dp(if (focused) 2 else 1), stroke)
+            }
+            button.setTextColor(if (focused || primary) BG else if (selected) FOCUS else TEXT)
+        }
+        paint(false)
         button.setOnFocusChangeListener { view, hasFocus ->
-            view.background = bg(if (hasFocus) FOCUS_FILL else PANEL, 11f,
-                if (hasFocus) Color.WHITE else BORDER, context).apply {
-                    setStroke(context.dp(if (hasFocus) 3 else 1),
-                        if (hasFocus) Color.WHITE else BORDER)
-                }
-            button.setTextColor(if (hasFocus) Color.WHITE else TEXT)
-            view.animate().scaleX(if (hasFocus) 1.065f else 1f)
-                .scaleY(if (hasFocus) 1.065f else 1f).setDuration(145).start()
-            view.elevation = if (hasFocus) context.dp(12).toFloat() else 0f
+            paint(hasFocus)
+            view.animate().cancel()
+            val scale = if (hasFocus && !navigation) 1.035f else 1f
+            view.animate().scaleX(scale).scaleY(scale).setDuration(155).start()
+            view.elevation = if (hasFocus) context.dp(10).toFloat() else 0f
         }
         button.setOnClickListener { onClick() }
         return button

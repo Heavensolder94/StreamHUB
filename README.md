@@ -1,3 +1,19 @@
+# StreamHUB 3.3 — Cinema Edition
+
+Eigenständiges Android-TV-Design mit dunklen Graphitflächen und Mint-Fokus. Bestehende Quellen-, Portal-, Wiedergabe- und Update-Logik bleibt erhalten.
+
+- Startseite mit großem Titelbereich aus dem verbundenen Medienkatalog, zuletzt gesehenen Filmen, Merkliste und Fortschrittsanzeige.
+- Kompakte seitliche Navigation, kontrastreiche DPAD-Fokusflächen, animierte Kacheln sowie einheitliche Quell- und Titeldetailseiten.
+- Echte Poster/Backdrops werden ausschließlich aus bereits konfigurierten Medienquellen oder dem eigenen TMDB-Zugang geladen. Lokale abstrakte Grafik dient als Fallback. Webseiten bleiben separat als Webseiten gekennzeichnet.
+- Vollbild-Media3-Player mit ausblendbarer Werkzeugleiste, Tonspur-/Untertitel-/Pufferoptionen und weiterhin nativer Timeline. Ein erster DPAD-Druck blendet ausgeblendete Steuerelemente wieder ein. Die Menütaste (wenn vorhanden) öffnet Player-Einstellungen.
+- Quellenzentrale mit fokussierbaren Statuskarten; auf größeren TV-Oberflächen zweispaltig.
+
+## Geräteprüfung nach Update
+
+Auf Xiaomi TV Box S (3. Generation): Startseite bei leerem und gefülltem Katalog prüfen; Fokus per Steuerkreuz von Navigation zu Posterreihen und zurück; lange Titel, Detailansicht, Quellenwahl, Wiedergabe, Video-Vollbild, Steuerelemente aus-/einblenden, Tonspur/Untertitel, Zurück und Fortschrittsanzeige prüfen. Native Wiedergabe und externe Browserseiten sind weiterhin unterschiedlich. Die App verwendet dieselbe Paket-ID, dieselben Profile und den permanenten Release-Schlüssel; nicht deinstallieren, wenn das Update abgelehnt wird. CI überprüft Kompilierung und Unit-Tests, ein Geräte-/DPAD-Test bleibt notwendig.
+
+---
+
 # StreamHUB Premium 3.2 — Native Platform (Phase 1)
 
 Die Version baut auf 3.1 auf. App-ID, lokale Daten, verschlüsselte Zugänge und bestehende Updatefunktion bleiben gleich.
