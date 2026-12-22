@@ -69,6 +69,7 @@ class LiveTvPlayerActivity : Activity() {
     private var currentChannelId = ""
     private var directUrl = ""
     private var directTitle = ""
+    private var directMime: String? = null
     private var directIsLive = false
     private var allowDirectHttp = false
     private var channels: List<LiveChannel> = emptyList()
@@ -81,6 +82,7 @@ class LiveTvPlayerActivity : Activity() {
         currentChannelId = intent.getStringExtra("channel_id").orEmpty()
         directUrl = intent.getStringExtra("direct_stream_url").orEmpty()
         directTitle = intent.getStringExtra("direct_stream_title").orEmpty()
+        directMime = PortalFeedPolicy.videoMime(intent.getStringExtra("direct_stream_mime").orEmpty())
         directIsLive = intent.getBooleanExtra("direct_stream_is_live", false)
         allowDirectHttp = intent.getBooleanExtra("direct_allow_http", false)
         historyId = intent.getStringExtra("history_id").orEmpty()
@@ -276,8 +278,12 @@ class LiveTvPlayerActivity : Activity() {
         val mediaUri = Uri.parse(url)
         val path = mediaUri.path.orEmpty().lowercase(java.util.Locale.ROOT)
         val item = MediaItem.Builder().setUri(mediaUri).apply {
-            if (path.endsWith(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8)
-            if (path.endsWith(".mpd")) setMimeType(MimeTypes.APPLICATION_MPD)
+            val mime = if (url == directUrl) directMime else null
+            when {
+                path.endsWith(".m3u8") || mime == "application/x-mpegURL" -> setMimeType(MimeTypes.APPLICATION_M3U8)
+                path.endsWith(".mpd") || mime == "application/dash+xml" -> setMimeType(MimeTypes.APPLICATION_MPD)
+                mime != null -> setMimeType(mime)
+            }
         }.build()
         player?.apply {
             setMediaItem(item)

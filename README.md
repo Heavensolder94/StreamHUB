@@ -1,3 +1,16 @@
+# StreamHUB 3.4 — Portal-Kataloge
+
+- Jeder vorkonfigurierte oder eigene Portal-Eintrag hat eine eigene native TV-Katalogansicht. Auch Einträge ohne Adresse bleiben sichtbar und können bearbeitet werden.
+- Ein mit dem Portal verknüpfter RSS-/Atom-/JSON-Feed lädt Titel, Poster und Beschreibungen; bestehende unzugeordnete Feed-Profile können zugeordnet werden. Deaktivierte Feeds werden nicht abgespielt. Bis zu 64 Feed-Profile bleiben in den bestehenden lokalen Einstellungen speicherbar.
+- Die öffentliche Vorschau wird auf Wunsch geladen; nur explizite gleichursprüngliche HTML-Feed-Deklarationen werden zur Bestätigung angeboten. Keine automatischen Stream-Extraktionen aus Webseiten oder Umgehung von Zugriffsbeschränkungen. Ein Webtitel wird nicht als abspielbar ausgegeben.
+- Explizit veröffentlichte Video-Anhänge eines verbundenen Feeds öffnen den nativen Media3-Player, einschließlich HLS/DASH mit deklariertem MIME-Typ ohne Dateiendung. Der tatsächliche Zugriff und die Codec-Unterstützung bleiben anbieter- und geräteabhängig.
+- Feeds werden nach Profil und Portal-ID isoliert; alte asynchrone Antworten werden nicht als neue Portalinhalte angezeigt. Netzwerkfehler werden ohne Roh-URLs gemeldet.
+- Bestehende IPTV-Profile, App-ID, Speicherschlüssel und signierte Updatefunktion bleiben unverändert.
+
+Geräteprüfung: Portale öffnen, Feed hinzufügen und deaktivieren; veröffentlichte Videolinks in Media3 testen; bei Webvorschauen muss die Originalseite separat öffnen. Einige Portale haben keine verifizierte offizielle Feed-/Wiedergabe-Schnittstelle; deren direkte Streams werden nicht versprochen. Die Prüfungen in CI ersetzen keine echte TV-/Anbieterprüfung.
+
+---
+
 # StreamHUB 3.3 — Cinema Edition
 
 Eigenständiges Android-TV-Design mit dunklen Graphitflächen und Mint-Fokus. Bestehende Quellen-, Portal-, Wiedergabe- und Update-Logik bleibt erhalten.

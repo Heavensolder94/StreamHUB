@@ -12,8 +12,8 @@ android {
         minSdk = 23
         targetSdk = 35
         val ciBuild = System.getenv("STREAMHUB_CI_BUILD_NUMBER")?.toIntOrNull()
-        versionCode = if (ciBuild != null) 100000 + ciBuild else 24
-        versionName = if (ciBuild != null) "3.3.$ciBuild" else "3.3.0"
+        versionCode = if (ciBuild != null) 100000 + ciBuild else 25
+        versionName = if (ciBuild != null) "3.4.$ciBuild" else "3.4.0"
     }
 
     signingConfigs {

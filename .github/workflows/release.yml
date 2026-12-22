@@ -48,7 +48,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version="3.3.${GITHUB_RUN_NUMBER}"
+          version="3.4.${GITHUB_RUN_NUMBER}"
           version_code="$((100000 + GITHUB_RUN_NUMBER))"
           tag="v${version}"
           apk="StreamHUB-${tag}-vc${version_code}.apk"

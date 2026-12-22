@@ -31,10 +31,14 @@ internal data class DiscoveredCover(
     val pageUrl: String
 )
 
+internal data class DiscoveredFeed(val title: String, val url: String)
+
 internal data class SiteCovers(
     val imageUrl: String = "",
     val entries: List<DiscoveredCover> = emptyList(),
-    val refreshedAt: Long = 0L
+    val refreshedAt: Long = 0L,
+    val declaredFeeds: List<DiscoveredFeed> = emptyList(),
+    val failed: Boolean = false
 )
 
 internal class WebsiteCovers(context: Context) {
@@ -95,7 +99,14 @@ internal class WebsiteCovers(context: Context) {
             entries.add(DiscoveredCover(x.optString("title"), x.optString("image"),
                 x.optString("page")))
         }
-        SiteCovers(o.optString("image"), entries, o.optLong("time"))
+        val feeds = mutableListOf<DiscoveredFeed>()
+        val links = o.optJSONArray("feeds") ?: JSONArray()
+        for (i in 0 until minOf(links.length(), 8)) {
+            val x = links.optJSONObject(i) ?: continue
+            val url = x.optString("url")
+            if (PublicFeedAdapter.safeHttps(url)) feeds.add(DiscoveredFeed(x.optString("title"), url))
+        }
+        SiteCovers(o.optString("image"), entries, o.optLong("time"), feeds, o.optBoolean("failed"))
     }.getOrNull()
 
     private fun save(site: Site, covers: SiteCovers) {
@@ -104,9 +115,11 @@ internal class WebsiteCovers(context: Context) {
             items.put(JSONObject().put("title", it.title).put("image", it.imageUrl)
                 .put("page", it.pageUrl))
         }
-        val o = JSONObject().put("image", covers.imageUrl).put("items", items)
-            .put("time", covers.refreshedAt)
-            .put("ok", covers.imageUrl.isNotBlank() || covers.entries.isNotEmpty())
+        val feeds = JSONArray()
+        covers.declaredFeeds.forEach { feeds.put(JSONObject().put("title", it.title).put("url", it.url)) }
+        val o = JSONObject().put("image", covers.imageUrl).put("items", items).put("feeds", feeds)
+            .put("time", covers.refreshedAt).put("failed", covers.failed)
+            .put("ok", covers.imageUrl.isNotBlank() || covers.entries.isNotEmpty() || covers.declaredFeeds.isNotEmpty())
         prefs.edit().putString(key(site), o.toString()).apply()
     }
 
@@ -134,7 +147,7 @@ internal class WebsiteCovers(context: Context) {
         }
         io.execute {
             val result = runCatching { scan(site) }.getOrDefault(
-                SiteCovers(refreshedAt = System.currentTimeMillis()))
+                SiteCovers(refreshedAt = System.currentTimeMillis(), failed = true))
             runCatching { save(site, result) }
             main.post {
                 val callbacks = synchronized(pending) {
@@ -149,13 +162,15 @@ internal class WebsiteCovers(context: Context) {
         doc.selectFirst(selector)?.attr("content").orEmpty()
 
     private fun scan(site: Site): SiteCovers {
-        val doc = Jsoup.connect(site.url)
-            .userAgent("StreamHubTV/1.7 (Android TV; public metadata preview)")
+        val response = Jsoup.connect(site.url)
+            .userAgent("StreamHubTV/3.4 (Android TV; public metadata preview)")
             .referrer("")
             .timeout(7000)
             .maxBodySize(1_000_000)
-            .followRedirects(true)
-            .get()
+            .followRedirects(false)
+            .execute()
+        if (response.statusCode() !in 200..299) return SiteCovers(refreshedAt = System.currentTimeMillis(), failed = true)
+        val doc = response.parse()
         val location = doc.location()
         if (!validPublicHttps(location)) return SiteCovers(refreshedAt = System.currentTimeMillis())
         val selected = linkedMapOf<String, DiscoveredCover>()
@@ -191,7 +206,12 @@ internal class WebsiteCovers(context: Context) {
             meta(doc, "meta[name=twitter:image]")
         ).firstNotNullOfOrNull { m -> absolute(location, m).takeIf { it.isNotEmpty() } }.orEmpty()
         val cover = selected.values.firstOrNull()?.imageUrl ?: preferredMeta
-        return SiteCovers(cover, selected.values.take(8), System.currentTimeMillis())
+        val feeds = doc.select("link[rel~=alternate][type][href]").mapNotNull { element ->
+            val url = PortalFeedPolicy.declaredFeedUrl(location, element.attr("href"), element.attr("type"))
+                ?.takeIf { PublicFeedAdapter.safeHttps(it) } ?: return@mapNotNull null
+            DiscoveredFeed(element.attr("title").trim().take(80).ifBlank { "Feed von " + site.name }, url)
+        }.distinctBy { it.url }.take(8)
+        return SiteCovers(cover, selected.values.take(8), System.currentTimeMillis(), feeds)
     }
 
     /**

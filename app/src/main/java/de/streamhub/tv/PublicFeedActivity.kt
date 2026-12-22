@@ -20,6 +20,9 @@ import android.widget.Toast
 class PublicFeedActivity : Activity() {
     private val store by lazy { PublicFeedStore(this) }
     private val covers by lazy { WebsiteCovers(this) }
+    private var siteId: String? = null
+    private var siteName: String? = null
+    private var requestId = 0
     private lateinit var list: LinearLayout
     private lateinit var status: TextView
     private fun dp(n: Int) = (resources.displayMetrics.density * n + .5f).toInt()
@@ -28,6 +31,13 @@ class PublicFeedActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
             WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        val requested = intent.getStringExtra("site_id")
+        if (!requested.isNullOrBlank()) {
+            val site = SiteStore(this).sites().firstOrNull { it.id == requested }
+            if (site == null) { finish(); return }
+            siteId = site.id
+            siteName = site.name
+        }
         draw()
     }
 
@@ -38,7 +48,7 @@ class PublicFeedActivity : Activity() {
         }
         setContentView(root)
         val bar = Ui.horizontal(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        bar.addView(Ui.text(this, "▧ STREAMHUB · NATIVE WEB-FEEDS", 22f, Ui.TEXT, true),
+        bar.addView(Ui.text(this, siteName?.let { it + " · Feeds" } ?: "Native Web-Feeds", 22f, Ui.TEXT, true),
             LinearLayout.LayoutParams(0, dp(59), 1f))
         bar.addView(Ui.button(this, "＋ Feed", true) { edit(null) },
             Ui.lp(dp(131), dp(48)).apply { rightMargin = dp(8) })
@@ -66,7 +76,20 @@ class PublicFeedActivity : Activity() {
 
     private fun refresh(force: Boolean) {
         list.removeAllViews()
-        val profiles = store.profiles()
+        val current = ++requestId
+        val profiles = store.profiles().filter { siteId == null || it.siteId == siteId }
+        val scopeId = siteId
+        val unlinked = store.profiles().filter { it.siteId.isBlank() }
+        if (scopeId != null && unlinked.isNotEmpty()) {
+            list.addView(Ui.button(this, "Bestehenden Feed diesem Portal zuordnen", true) {
+                AlertDialog.Builder(this).setTitle("Feed zuordnen")
+                    .setItems(unlinked.map { it.name }.toTypedArray()) { _, index ->
+                        runCatching { store.linkToSite(unlinked[index].id, scopeId) }
+                            .onSuccess { draw() }
+                            .onFailure { Toast.makeText(this, it.message ?: "Zuordnung fehlgeschlagen", Toast.LENGTH_LONG).show() }
+                    }.setNegativeButton("Abbrechen", null).show()
+            }, Ui.lp(-1, dp(45)).apply { bottomMargin = dp(8) })
+        }
         if (profiles.isEmpty()) {
             list.addView(Ui.text(this,
                 "Noch keine Feeds gespeichert. Wähle „+ Feed“ und trage eine " +
@@ -106,8 +129,8 @@ class PublicFeedActivity : Activity() {
         status.text = "Lade Katalogdaten …"
         val holder = Ui.vertical(this)
         list.addView(holder)
-        PublicFeedAdapter.refresh(this, force) { entries, errors ->
-            if (isDestroyed || isFinishing || holder.parent == null) return@refresh
+        val done: (List<PublicFeedEntry>, List<String>) -> Unit = done@ { entries, errors ->
+            if (isDestroyed || isFinishing || current != requestId || !holder.isAttachedToWindow) return@done
             holder.removeAllViews()
             status.text = entries.size.toString() + " Katalogeinträge" +
                 (if (errors.isNotEmpty()) " · " + errors.size + " Fehler" else "")
@@ -137,6 +160,9 @@ class PublicFeedActivity : Activity() {
                 holder.addView(row, Ui.lp(-1, dp(213)))
             }
         }
+        val scope = siteId
+        if (scope == null) PublicFeedAdapter.refresh(this, force, done)
+        else PublicFeedAdapter.refreshSite(this, scope, force, done)
     }
 
     private fun card(entry: PublicFeedEntry): FrameLayout {
@@ -179,6 +205,7 @@ class PublicFeedActivity : Activity() {
                     startActivity(Intent(this, LiveTvPlayerActivity::class.java).apply {
                         putExtra("direct_stream_url", item.videoUrl)
                         putExtra("direct_stream_title", item.title)
+                        putExtra("direct_stream_mime", item.videoMime)
                         putExtra("direct_stream_is_live", false)
                         putExtra("direct_allow_http", false)
                         putExtra("history_id", "feed:" + item.id)
@@ -200,7 +227,7 @@ class PublicFeedActivity : Activity() {
         val name = EditText(this).apply {
             hint = "Name des Anbieters"
             setSingleLine(true)
-            setText(existing?.name.orEmpty())
+            setText(existing?.name ?: siteName.orEmpty())
         }
         val url = EditText(this).apply {
             hint = "https://anbieter.example/feed.xml"
@@ -221,7 +248,7 @@ class PublicFeedActivity : Activity() {
         dlg.setOnShowListener {
             dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 try {
-                    store.upsert(name.text.toString(), url.text.toString(), existing?.id)
+                    store.upsert(name.text.toString(), url.text.toString(), existing?.id, siteId)
                     dlg.dismiss()
                     draw()
                 } catch (error: Exception) {
@@ -234,6 +261,7 @@ class PublicFeedActivity : Activity() {
     }
 
     override fun onDestroy() {
+        requestId++
         covers.shutdown()
         super.onDestroy()
     }
