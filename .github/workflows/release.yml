@@ -41,14 +41,14 @@ jobs:
           STREAMHUB_SIGNING_KEY_PASSWORD: ${{ secrets.STREAMHUB_KEY_PASSWORD }}
         run: |
           test -n "$STREAMHUB_SIGNING_STORE_PASSWORD" && test -n "$STREAMHUB_SIGNING_KEY_ALIAS" && test -n "$STREAMHUB_SIGNING_KEY_PASSWORD"
-          gradle :app:assembleRelease --no-daemon
+          gradle :app:testDebugUnitTest :app:assembleRelease --no-daemon
 
       - name: Publish as latest GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version="2.7.${GITHUB_RUN_NUMBER}"
+          version="3.2.${GITHUB_RUN_NUMBER}"
           version_code="$((100000 + GITHUB_RUN_NUMBER))"
           tag="v${version}"
           apk="StreamHUB-${tag}-vc${version_code}.apk"
