@@ -50,6 +50,12 @@ class UnifiedHubActivity : Activity() {
     private var episodeMode = false
     private var query = ""
     private var channelGroup = ""
+    private var epgByChannel = emptyMap<String,List<TvProgram>>()
+    private var epgLoading = false
+    private var epgLoadedAt = 0L
+    private var epgSource = ""
+    private var epgUnavailable = false
+    private val epgStore by lazy { EpgStore(this) }
     private var limit = 48
     private var gridOffset = 0
     private var focusTag: String? = null
@@ -72,6 +78,7 @@ class UnifiedHubActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refresh(false)
+        if(page==Page.LIVE) loadEpg(false)
     }
 
     private fun refresh(force: Boolean) {
@@ -143,6 +150,7 @@ class UnifiedHubActivity : Activity() {
     private fun open(next: Page) {
         page=next; detail=null; episodeMode=false; focusTag=null; gridOffset=0; limit=UnifiedPolicy.pageSize(lowRam)
         render()
+        if(next==Page.LIVE)loadEpg(false)
     }
     private fun shell(title: String) {
         generation++
@@ -274,6 +282,7 @@ class UnifiedHubActivity : Activity() {
         val labels=Ui.vertical(this).apply{setPadding(dp(8),0,dp(8),dp(8))}
         labels.addView(Ui.text(this,m.title,15f,Ui.TEXT,true).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END},Ui.lp(-1,-2))
         labels.addView(Ui.text(this,m.source,11f,Ui.SOFT).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END},Ui.lp(-1,dp(23)))
+        if(m.kind=="itv") programmes(m).first?.let{program->labels.addView(Ui.text(this,"Jetzt: "+program.title,12f,Ui.TEXT).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END},Ui.lp(-1,-2))}
         val progress=recent[m.id]?.let{UnifiedPolicy.progress(it.positionMs,it.durationMs)}?:0
         if(progress>0) labels.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;this.progress=progress},Ui.lp(-1,dp(5)))
         box.addView(labels,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
@@ -290,6 +299,7 @@ class UnifiedHubActivity : Activity() {
         text.addView(Ui.text(this,m.source+ (m.plex?.year?.takeIf{it.isNotBlank()}?.let{" · "+it}?:""),13f,Ui.FOCUS),Ui.lp(-1,-2))
         text.addView(Ui.text(this,m.title,28f,Ui.TEXT,true),Ui.lp(-1,-2))
         if(m.summary.isNotBlank())text.addView(Ui.text(this,m.summary,14f,Ui.SOFT),Ui.lp(-1,-2))
+        if(m.kind=="itv") { val (now,next)=programmes(m);now?.let{text.addView(Ui.text(this,"Jetzt: "+it.title,15f,Ui.TEXT,true))};next?.let{text.addView(Ui.text(this,"Danach: "+it.title,15f,Ui.SOFT))} }
         row.addView(text,LinearLayout.LayoutParams(0,-2,1f));body.addView(row,Ui.lp(-1,-2))
         val primary=button(if(m.kind=="series" && m.direct==null)"Staffeln & Folgen" else if((recent[m.id]?.positionMs?:0)>10000)"▶ Weiterschauen" else "▶ Abspielen",true){startMedia(m)}
         button(if(watch.get(m.id)?.favorite==true)"♥ Aus meiner Liste entfernen" else "♡ Zu meiner Liste"){watch.setFavorite(m.id,m.title,m.kind);rebuild();showDetail(m)}
@@ -298,8 +308,36 @@ class UnifiedHubActivity : Activity() {
             alternatives.forEach{a->button(a.source+" · "+a.title){showDetail(a)}}}
         primary.requestFocus()
     }
+    private fun loadEpg(force:Boolean) {
+        val source=epgStore.source()
+        if(source!=epgSource){epgByChannel=emptyMap();epgLoadedAt=0L;epgSource=source}
+        if(source.isBlank()||epgLoading||(!force&&System.currentTimeMillis()-epgLoadedAt<5*60_000L))return
+        epgLoading=true;epgUnavailable=false
+        worker.execute {
+            val result=runCatching { epgStore.load().groupBy{it.channel} }
+            runOnUiThread {
+                epgLoading=false
+                if(!safe()||epgStore.source()!=source)return@runOnUiThread
+                epgByChannel=result.getOrDefault(emptyMap())
+                epgUnavailable=result.isFailure
+                epgLoadedAt=System.currentTimeMillis()
+                if(page==Page.LIVE&&detail==null){remember();render()}
+            }
+        }
+    }
+    private fun programmes(m:Media):Pair<TvProgram?,TvProgram?> {
+        val id=m.native?.m3u?.tvgId.orEmpty()
+        if(id.isBlank())return null to null
+        val now=System.currentTimeMillis()
+        val items=epgByChannel[id].orEmpty()
+        return items.firstOrNull{it.startMs<=now&&it.endMs>now} to items.filter{it.startMs>now}.minByOrNull{it.startMs}
+    }
     private fun live(){
         button("TV-Programm / XMLTV-EPG",true){launch(EpgActivity::class.java)}
+        if(epgStore.source().isNotBlank()) {
+            button("Programm aktualisieren"){loadEpg(true)}
+            if(epgLoading)notice("TV-Programm wird geladen …") else if(epgUnavailable)notice("XMLTV-Quelle derzeit nicht erreichbar.")
+        }
         val all=entries.filter{it.kind=="itv"}
         val groups=all.map{it.group.ifBlank{it.source}}.distinct().sorted()
         button(if(channelGroup.isBlank())"Alle Sender" else channelGroup){val labels=listOf("Alle Sender")+groups
