@@ -69,7 +69,7 @@ jobs:
           test -x "$ANDROID_HOME/emulator/emulator"
           "$ANDROID_HOME/emulator/emulator" -accel-check
           adb start-server
-          "$ANDROID_HOME/emulator/emulator" -avd streamhub_tv -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 1536 -port 5554 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd streamhub_tv -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 1536 -skin 1920x1080 -dpi-device 240 -port 5554 > "$RUNNER_TEMP/emulator.log" 2>&1 &
           EMULATOR_PID=$!
           trap 'adb emu kill || true; kill "$EMULATOR_PID" 2>/dev/null || true; tail -100 "$RUNNER_TEMP/emulator.log" || true' EXIT
           for i in $(seq 1 60); do
@@ -80,6 +80,8 @@ jobs:
           adb devices
           adb devices | grep -q '^emulator-5554[[:space:]]device$'
           timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb shell wm size 1920x1080
+          adb shell wm density 240
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard || true
           adb logcat -c
@@ -88,13 +90,13 @@ jobs:
           sleep 5
           adb shell uiautomator dump /sdcard/streamhub.xml
           adb pull /sdcard/streamhub.xml start.xml
-          grep -q 'Startseite' start.xml
+          python -c 'import xml.etree.ElementTree as E; nodes=list(E.parse("start.xml").iter("node")); assert any(n.get("text")=="Startseite" and n.get("focused")=="true" for n in nodes); assert sum(n.get("text")=="Startseite" for n in nodes)>=2'
           adb shell input keyevent KEYCODE_DPAD_DOWN
           adb shell input keyevent KEYCODE_DPAD_CENTER
           sleep 2
           adb shell uiautomator dump /sdcard/streamhub.xml
           adb pull /sdcard/streamhub.xml films.xml
-          python -c 'import xml.etree.ElementTree as E; assert sum(n.get("text") == "Filme" for n in E.parse("films.xml").iter("node")) >= 2'
+          python -c 'import xml.etree.ElementTree as E; nodes=list(E.parse("films.xml").iter("node")); assert any(n.get("text")=="Filme" and n.get("focused")=="true" for n in nodes); assert sum(n.get("text")=="Filme" for n in nodes)>=2'
           adb shell dumpsys activity activities > activities.txt
           grep -q 'de.streamhub.tv/.UnifiedHubActivity' activities.txt
           adb logcat -d -s AndroidRuntime > runtime.txt
