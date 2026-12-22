@@ -44,7 +44,8 @@ jobs:
             sudo chmod a+rw /dev/kvm
             echo "available=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::Android TV emulator not available: no KVM"
+            echo "::error::Android TV emulator not available: no KVM"
+            exit 1
           fi
       - uses: actions/setup-java@v4
         if: steps.kvm.outputs.available == 'true'
@@ -64,10 +65,77 @@ jobs:
         run: |
           set -euo pipefail
           echo no | avdmanager create avd --force --name streamhub_tv --package "system-images;android-30;android-tv;x86"
-          emulator -avd streamhub_tv -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          trap 'adb emu kill || true' EXIT
-          timeout 240 adb wait-for-device
-          timeout 240 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          test -x "$ANDROID_HOME/emulator/emulator"
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd streamhub_tv -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 1536 -port 5554 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          EMULATOR_PID=$!
+          trap 'adb emu kill || true; kill "$EMULATOR_PID" 2>/dev/null || true; tail -100 "$RUNNER_TEMP/emulator.log" || true' EXIT
+          for i in $(seq 1 60); do
+            kill -0 "$EMULATOR_PID" 2>/dev/null || { echo "::error::Emulator process exited"; exit 1; }
+            if adb devices | grep -q '^emulator-5554[[:space:]]device
+          adb install app-debug.apk
+          adb shell am start -W -n de.streamhub.tv/.UnifiedHubActivity
+          sleep 5
+          adb shell uiautomator dump /sdcard/streamhub.xml
+          adb pull /sdcard/streamhub.xml start.xml
+          grep -q 'Startseite' start.xml
+          adb shell input keyevent KEYCODE_DPAD_DOWN
+          adb shell input keyevent KEYCODE_DPAD_CENTER
+          sleep 2
+          adb shell uiautomator dump /sdcard/streamhub.xml
+          adb pull /sdcard/streamhub.xml films.xml
+          python -c 'import xml.etree.ElementTree as E; assert sum(n.get("text") == "Filme" for n in E.parse("films.xml").iter("node")) >= 2'
+          adb shell dumpsys activity activities > activities.txt
+          grep -q 'de.streamhub.tv/.UnifiedHubActivity' activities.txt
+          adb logcat -d -s AndroidRuntime > runtime.txt
+          if grep -q 'FATAL EXCEPTION' runtime.txt; then cat runtime.txt; exit 1; fi
+          echo "Android TV emulator: install, activity launch and D-Pad input tested; no playback tested."
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.kvm.outputs.available == 'true'
+        with:
+          name: StreamHUB-4.0-TV-smoke-evidence
+          path: |
+            start.xml
+            films.xml
+            activities.txt
+            runtime.txt
+            ${{ runner.temp }}/emulator.log
+          if-no-files-found: warn
+; then break; fi
+            sleep 5
+          done
+          adb devices
+          adb devices | grep -q '^emulator-5554[[:space:]]device
+          adb install app-debug.apk
+          adb shell am start -W -n de.streamhub.tv/.UnifiedHubActivity
+          sleep 5
+          adb shell uiautomator dump /sdcard/streamhub.xml
+          adb pull /sdcard/streamhub.xml start.xml
+          grep -q 'Startseite' start.xml
+          adb shell input keyevent KEYCODE_DPAD_DOWN
+          adb shell input keyevent KEYCODE_DPAD_CENTER
+          sleep 2
+          adb shell uiautomator dump /sdcard/streamhub.xml
+          adb pull /sdcard/streamhub.xml films.xml
+          python -c 'import xml.etree.ElementTree as E; assert sum(n.get("text") == "Filme" for n in E.parse("films.xml").iter("node")) >= 2'
+          adb shell dumpsys activity activities | grep -q 'de.streamhub.tv/.UnifiedHubActivity'
+          echo "Android TV emulator: install, activity launch and D-Pad input tested; no playback tested."
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.kvm.outputs.available == 'true'
+        with:
+          name: StreamHUB-4.0-TV-smoke-evidence
+          path: |
+            start.xml
+            films.xml
+            ${{ runner.temp }}/emulator.log
+          if-no-files-found: warn
+
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard || true
+          adb logcat -c
           adb install app-debug.apk
           adb shell am start -W -n de.streamhub.tv/.UnifiedHubActivity
           sleep 5
