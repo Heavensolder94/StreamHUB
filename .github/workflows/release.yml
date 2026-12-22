@@ -1,8 +1,12 @@
 name: Publish StreamHUB updates
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      approved:
+        description: 'Owner explicitly approved tested release'
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: write
@@ -10,7 +14,7 @@ permissions:
 jobs:
   signed-release:
     # Enable after adding the signing secrets documented in UPDATE_SETUP.md.
-    if: ${{ vars.STREAMHUB_AUTO_RELEASE == 'true' }}
+    if: ${{ github.ref == 'refs/heads/main' && inputs.approved && vars.STREAMHUB_AUTO_RELEASE == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -48,7 +52,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version="3.4.${GITHUB_RUN_NUMBER}"
+          version="4.0.${GITHUB_RUN_NUMBER}"
           version_code="$((100000 + GITHUB_RUN_NUMBER))"
           tag="v${version}"
           apk="StreamHUB-${tag}-vc${version_code}.apk"
@@ -56,4 +60,4 @@ jobs:
           gh release create "$tag" "$apk" \
             --target "$GITHUB_SHA" \
             --title "StreamHUB ${tag}" \
-            --notes "StreamHUB Android TV Update, Build ${GITHUB_RUN_NUMBER}. Automatisch aus main erstellt. Paket-VersionCode: ${version_code}."
+            --notes "StreamHUB Android TV Update, Build ${GITHUB_RUN_NUMBER}. Manuell freigegeben aus main erstellt. Paket-VersionCode: ${version_code}."

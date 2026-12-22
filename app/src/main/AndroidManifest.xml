@@ -85,6 +85,11 @@
             android:screenOrientation="landscape" />
         <activity
             android:name=".NativeHubActivity"
+            android:exported="false"
+            android:screenOrientation="landscape" />
+        <activity android:name=".PlexSettingsActivity" android:exported="false" android:screenOrientation="landscape" />
+        <activity
+            android:name=".UnifiedHubActivity"
             android:exported="true"
             android:screenOrientation="landscape">
             <intent-filter>
