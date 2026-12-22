@@ -28,6 +28,8 @@ class UnifiedHubActivity : Activity() {
         val allowHttp: Boolean = false)
     private val worker = Executors.newFixedThreadPool(3)
     private val watch by lazy { WatchStateStore(this) }
+    private val updater by lazy { GithubUpdateManager(this) }
+    private val preview by lazy { (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 }
     private val cover by lazy { WebsiteCovers(this) }
     private val plexArt = PlexArtwork()
     private val plexStore by lazy { PlexStore(this) }
@@ -74,6 +76,7 @@ class UnifiedHubActivity : Activity() {
         window.setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,WindowManager.LayoutParams.FLAG_FULLSCREEN)
         limit = UnifiedPolicy.pageSize(lowRam)
         render()
+        if(!preview) updater.check(manual = false)
     }
     override fun onResume() {
         super.onResume()
@@ -170,7 +173,7 @@ class UnifiedHubActivity : Activity() {
             nav.add(b)
         }
         scroll.addView(options); rail.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-        rail.addView(Ui.text(this,"4.0 · Vorschau",10f,Ui.MUTED),Ui.lp(-1,dp(25)))
+        rail.addView(Ui.text(this,if(preview) "4.0 · Vorschau" else "StreamHUB 4.0",10f,Ui.MUTED),Ui.lp(-1,dp(25)))
         root.addView(rail,Ui.lp(dp(if(lowRam) 145 else 175),-1))
         val right=Ui.vertical(this).apply { setPadding(dp(18),dp(10),dp(15),0);clipChildren=false;clipToPadding=false }
         val header=Ui.horizontal(this).apply { gravity=Gravity.CENTER_VERTICAL }
@@ -366,7 +369,9 @@ class UnifiedHubActivity : Activity() {
         button("Weitere Einstellungen & Metadaten"){legacy("SOURCES")}
         button("Katalog aktualisieren"){refresh(true);render()}
         if(issues.isNotEmpty()){heading("Quellenstatus");issues.take(12).forEach{notice(it)}}
-        notice("Entwicklungsversion. Automatische Updates sind auf diesem Bildschirm deaktiviert.")
+        heading("App-Updates")
+        if(preview) notice("Entwicklungsversion: keine Installation von Produktionsupdates.")
+        else button("Nach App-Updates suchen"){updater.check(manual = true)}
     }
     private fun startMedia(m:Media) {
         val n=m.native
@@ -431,5 +436,5 @@ class UnifiedHubActivity : Activity() {
     private fun errorMessage(message:String){AlertDialog.Builder(this).setTitle("Wiedergabe").setMessage(message).setPositiveButton("OK",null).show()}
     @Deprecated("TV navigation")
     override fun onBackPressed(){if(episodeMode){detail?.let{showDetail(it)};return};if(detail!=null){detail=null;render()}else if(page!=Page.HOME)open(Page.HOME)else super.onBackPressed()}
-    override fun onDestroy(){request++;worker.shutdownNow();plexArt.close();cover.shutdown();super.onDestroy()}
+    override fun onDestroy(){request++;worker.shutdownNow();plexArt.close();cover.shutdown();if(!preview)updater.shutdown();super.onDestroy()}
 }
