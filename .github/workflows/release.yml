@@ -47,6 +47,31 @@ jobs:
           test -n "$STREAMHUB_SIGNING_STORE_PASSWORD" && test -n "$STREAMHUB_SIGNING_KEY_ALIAS" && test -n "$STREAMHUB_SIGNING_KEY_PASSWORD"
           gradle :app:testDebugUnitTest :app:assembleRelease --no-daemon
 
+      - name: Verify package identity, version and permanent signing certificate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/previous-release"
+          gh release download v3.4.17 --pattern '*.apk' --dir "$RUNNER_TEMP/previous-release"
+          mapfile -t old_apks < <(find "$RUNNER_TEMP/previous-release" -maxdepth 1 -name '*.apk')
+          test "${#old_apks[@]}" -eq 1
+          old="${old_apks[0]}"
+          new=app/build/outputs/apk/release/app-release.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --min-sdk-version 23 "$old"
+          "$tools/apksigner" verify --min-sdk-version 23 "$new"
+          old_cert=$("$tools/apksigner" verify --print-certs "$old" | sed -n 's/^Signer #[0-9][0-9]* certificate SHA-256 digest: //p' | sort)
+          new_cert=$("$tools/apksigner" verify --print-certs "$new" | sed -n 's/^Signer #[0-9][0-9]* certificate SHA-256 digest: //p' | sort)
+          test -n "$old_cert" && test "$old_cert" = "$new_cert"
+          old_pkg=$("$tools/aapt" dump badging "$old" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          new_pkg=$("$tools/aapt" dump badging "$new" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          old_code=$("$tools/aapt" dump badging "$old" | sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p")
+          new_code=$("$tools/aapt" dump badging "$new" | sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p")
+          test "$old_pkg" = de.streamhub.tv && test "$new_pkg" = "$old_pkg"
+          test "$new_code" -gt "$old_code"
+          echo "Verified: package identity, higher versionCode and identical SHA-256 signing certificate."
+
       - name: Publish as latest GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
