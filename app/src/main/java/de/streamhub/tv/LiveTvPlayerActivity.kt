@@ -254,7 +254,7 @@ class LiveTvPlayerActivity : Activity() {
         val rates = floatArrayOf(0.75f, 1f, 1.25f, 1.5f, 2f)
         AlertDialog.Builder(this).setTitle("Geschwindigkeit")
             .setSingleChoiceItems(rates.map { "${it}×" }.toTypedArray(),
-                rates.indexOf(instance.playbackParameters.speed)) { dialog, n ->
+                rates.indexOfFirst { it == instance.playbackParameters.speed }) { dialog, n ->
                 if (player === instance) instance.setPlaybackSpeed(rates[n])
                 dialog.dismiss()
             }.setNegativeButton("Abbrechen", null).show()
