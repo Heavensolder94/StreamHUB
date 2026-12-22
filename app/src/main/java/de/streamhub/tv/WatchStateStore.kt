@@ -67,8 +67,7 @@ internal class WatchStateStore(context: Context) {
     fun record(id: String, title: String, kind: String, pos: Long, duration: Long) {
         if (id.isBlank()) return
         val previous = get(id)
-        val position = if (duration > 0L && pos > duration * 95L / 100L) 0L
-            else pos.coerceAtLeast(0L)
+        val position = PlaybackProgressPolicy.storedPosition(pos, duration)
         val next = WatchEntry(id.take(250), title.take(150), kind.take(24),
             position, duration.coerceAtLeast(0L),
             System.currentTimeMillis(), previous?.favorite ?: false)
