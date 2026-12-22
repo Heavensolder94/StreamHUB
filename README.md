@@ -1,3 +1,23 @@
+# StreamHUB Premium 3.2 — Native Platform (Phase 1)
+
+Die Version baut auf 3.1 auf. App-ID, lokale Daten, verschlüsselte Zugänge und bestehende Updatefunktion bleiben gleich.
+
+- **Quellenzentrale:** Ein eigener TV-Bildschirm führt M3U/EPG, MAC-Portal-Profile, Xtream, Feeds, TMDB und Webseiten zusammen. Katalogstatus und geladene Mengen werden pro Adapter angezeigt. Nicht verbundene Quellen werden nicht als verfügbar dargestellt.
+- **Provider-Registry:** M3U, Xtream und das aktive MAC-Profil sind getrennte Adapter mit gemeinsamen Datenmodellen. Ein Fehler einer Quelle blockiert die anderen nicht. Neue Profilkonfigurationen während einer Abfrage werden nachgeladen; alte Ergebnisse werden nicht an neue Anfragen ausgeliefert. Rohfehlermeldungen aus Netzwerkabfragen werden nicht angezeigt, da sie Zugangsdaten enthalten können.
+- **Player:** Media3 MediaSession, eigene Auswahl für Audio und Untertitel, VOD-Geschwindigkeit, Neustart, Pufferprofile (schnell/ausgewogen/stabil, ab nächstem Player-Start), korrigierte Statustexte und Fortschritts-Checkpoints alle 15 Sekunden. Ein nicht gestarteter Stream überschreibt den letzten Stand nicht.
+- **Wiederaufnahme:** Positionen unter zehn Sekunden und abgeschlossene VODs starten von vorn. Die Position wird bei normalem Beenden, periodisch und bei Senderwechsel gespeichert.
+- **Kompatibilität:** Kein automatischer Import fremder Streamflix-Provider, keine Änderung der Android-Paket-ID und keine Übernahme des unsicheren TLS-Clients. Bestehende autorisierte Portale, direkte URLs und Feeds bleiben erhalten.
+
+## Tests und nächste Schritte
+
+Der GitHub-Workflow führt jetzt Unit-Tests der Wiedergabeposition und den Debug-APK-Build aus. Nach erfolgreichem Lauf ist der Artifact-Name `StreamHub-Premium-V3.2-debug-apk`. Geräte- und Zugangsdaten-Tests sind zusätzlich erforderlich.
+
+Noch offen: Room-Migration, Benutzerprofile, Supabase-Synchronisierung und Plex-Integration; keine Cloud-Zugänge werden ohne Konfiguration angelegt.
+
+Manueller TV-Test: Startbildschirm, Quellenzentrale, aktives MAC-Profil wechseln, Katalog neu laden, Sender starten, einen VOD mindestens 20 Sekunden ansehen, schließen und fortsetzen, Ton/Untertitel/Geschwindigkeit und Pufferprofil prüfen. Ein Fehlschlag eines Portals darf andere Quellen nicht blockieren. Vor jedem Update Signaturkompatibilität prüfen; nicht ohne Datensicherung deinstallieren.
+
+---
+
 # StreamHUB Premium 3.1 — TV-Erlebnis, nicht nur weitere Funktionen
 
 Diese Version überarbeitet gezielt den **Android-TV-Ablauf**. Sie erhält die vorhandenen Profile, Feed-/Katalogadapter, den Media3-Player und die GitHub-Releases-Updateprüfung.

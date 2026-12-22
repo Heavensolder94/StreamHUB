@@ -32,7 +32,7 @@ class NativeHubActivity : Activity() {
     private enum class Page(val title: String) {
         HOME("Deine Streamingwelt"), MOVIES("Filme"), SERIES("Serien"),
         ANIME("Anime"), LIVE("Live TV"), SEARCH("Suche"),
-        WATCHLIST("Meine Liste"), RECENT("Weiterschauen"), WEB("Webquellen")
+        WATCHLIST("Meine Liste"), RECENT("Weiterschauen"), SOURCES("Meine Quellen"), WEB("Webquellen")
     }
     private val tmdb by lazy { TmdbClient(this) }
     private val watch by lazy { WatchStateStore(this) }
@@ -51,6 +51,7 @@ class NativeHubActivity : Activity() {
     private var searchText = ""
     private var snapshot: NativeCatalogSnapshot? = null
     private var waitingSources = false
+    private var catalogRequestId = 0
     private var limit = 48
     private lateinit var content: LinearLayout
     private lateinit var heading: TextView
@@ -66,14 +67,15 @@ class NativeHubActivity : Activity() {
         window.setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
             WindowManager.LayoutParams.FLAG_FULLSCREEN)
         showPage(Page.HOME)
-        reloadIndex(false)
-        loadFeeds(false)
         updater.check(manual = false)
     }
 
     override fun onResume() {
         super.onResume()
-        if (::content.isInitialized) loadFeeds(false)
+        if (::content.isInitialized) {
+            reloadIndex(false)
+            loadFeeds(false)
+        }
     }
 
     private fun loadFeeds(force: Boolean) {
@@ -92,10 +94,11 @@ class NativeHubActivity : Activity() {
     }
 
     private fun reloadIndex(force: Boolean) {
-        if (waitingSources) return
+        if (waitingSources && force) return
+        val requestId = ++catalogRequestId
         waitingSources = true
         NativeSourceIndex.refresh(this, force) { result ->
-            if (isDestroyed || isFinishing) return@refresh
+            if (isDestroyed || isFinishing || requestId != catalogRequestId) return@refresh
             waitingSources = false
             snapshot = result
             when {
@@ -137,6 +140,7 @@ class NativeHubActivity : Activity() {
             Page.SEARCH -> search()
             Page.WATCHLIST -> saved(true)
             Page.RECENT -> saved(false)
+            Page.SOURCES -> sourceDashboard()
             Page.WEB -> websites()
         }
         restoreCardFocus()
@@ -175,7 +179,7 @@ class NativeHubActivity : Activity() {
         root.addView(side, Ui.lp(dp(207), -1))
         side.addView(Ui.text(this, "▶ STREAMHUB", 21f, Ui.TEXT, true),
             Ui.lp(-1, dp(49)))
-        side.addView(Ui.text(this, "PREMIUM · V3.1", 10f, Ui.FOCUS, true),
+        side.addView(Ui.text(this, "PREMIUM · V3.2", 10f, Ui.FOCUS, true),
             Ui.lp(-1, dp(42)))
         val menu = ScrollView(this).apply {
             isFocusable = false
@@ -193,7 +197,8 @@ class NativeHubActivity : Activity() {
             Page.SEARCH to "⌕  Suche",
             Page.WATCHLIST to "♥  Meine Liste",
             Page.RECENT to "↺  Weiterschauen",
-            Page.WEB to "◉  Meine Quellen"
+            Page.SOURCES to "◉  Meine Quellen",
+            Page.WEB to "↗  Webseiten"
         )
         var selectedButton: TextView? = null
         labels.forEach { (screen, label) ->
@@ -226,6 +231,7 @@ class NativeHubActivity : Activity() {
             Ui.lp(dp(129), dp(46)).apply { rightMargin = dp(9) })
         top.addView(Ui.button(this, "↻ Quellen", true) {
             reloadIndex(true)
+            loadFeeds(true)
             Toast.makeText(this, "Aktualisiere verbundene Kataloge …",
                 Toast.LENGTH_SHORT).show()
         }, Ui.lp(dp(128), dp(46)))
@@ -334,8 +340,7 @@ class NativeHubActivity : Activity() {
         actions.addView(Ui.button(this,
             if (featured != null) "♥  MERKEN" else "＋  QUELLEN VERBINDEN", true) {
             if (featured == null) {
-                startActivity(Intent(this, MainActivity::class.java)
-                    .putExtra("native_entry", true))
+                showPage(Page.SOURCES)
             } else {
                 val marked = watch.setFavorite(
                     featured.key, featured.title, featured.kind)
@@ -589,6 +594,53 @@ class NativeHubActivity : Activity() {
                     showPage(Page.SEARCH)
                 }
             }, Ui.lp(-1, dp(56)).apply { bottomMargin = dp(8) })
+        }
+    }
+
+    private fun sourceDashboard() {
+        val states = snapshot?.providers.orEmpty()
+        section("Verbundene Medienquellen")
+        fun tile(title: String, description: String, button: String, action: () -> Unit) {
+            val card = Ui.vertical(this).apply {
+                setPadding(dp(18), dp(12), dp(18), dp(12))
+                background = Ui.bg(Ui.PANEL, 14f, Ui.BORDER, this@NativeHubActivity)
+            }
+            card.addView(Ui.text(this, title, 22f, Ui.TEXT, true), Ui.lp(-1, dp(36)))
+            card.addView(Ui.text(this, description, 14f, Ui.SOFT).apply {
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+            }, Ui.lp(-1, dp(52)))
+            card.addView(Ui.button(this, button, true, action), Ui.lp(-1, dp(48)))
+            content.addView(card, Ui.lp(-1, -2).apply { bottomMargin = dp(12) })
+        }
+        fun catalogStatus(id: String): String {
+            val record = states.firstOrNull { it.id == id || it.id.startsWith(id + ":") }
+            if (record == null) return if (waitingSources) "Katalog wird geprüft …" else "Nicht verbunden"
+            val state = if (record.failed) "Teilweise verfügbar / Fehler" else "Katalog geladen"
+            return state + " · " + record.movies + " Filme · " + record.series +
+                " Serien · " + record.channels + " Sender"
+        }
+        tile("Live TV · M3U", catalogStatus("m3u"), "Senderlisten & EPG verwalten") {
+            startActivity(Intent(this, LiveTvActivity::class.java))
+        }
+        tile("MAC / Stalker", catalogStatus("mac"), "Portal-Profile verwalten") {
+            startActivity(Intent(this, MacPortalProfilesActivity::class.java))
+        }
+        tile("Xtream Codes", catalogStatus("xtream"), "Xtream-Zugang verwalten") {
+            startActivity(Intent(this, XtreamActivity::class.java))
+        }
+        val feeds = PublicFeedStore(this).profiles()
+        tile("Native Feeds", feeds.count { it.enabled }.toString() + " aktiv · " +
+            feedItems.size + " geladene Titel", "RSS / Atom / JSON-Feeds verwalten") {
+            startActivity(Intent(this, PublicFeedActivity::class.java))
+        }
+        tile("TMDB", if (tmdb.hasCredential()) "Metadaten verbunden" else "Noch kein API-Zugang",
+            "TMDB Zugang einrichten") { keyDialog() }
+        tile("Webseiten", "Lesezeichen und öffentliche Vorschaubilder, keine garantierte Wiedergabe.",
+            "Webquellen öffnen") { showPage(Page.WEB) }
+        tile("App & Updates", "Offizielle StreamHUB-Updates und weitere Einstellungen",
+            "Weitere Einstellungen") {
+            startActivity(Intent(this, MainActivity::class.java).putExtra("native_entry", true))
         }
     }
 

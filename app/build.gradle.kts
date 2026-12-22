@@ -12,8 +12,8 @@ android {
         minSdk = 23
         targetSdk = 35
         val ciBuild = System.getenv("STREAMHUB_CI_BUILD_NUMBER")?.toIntOrNull()
-        versionCode = if (ciBuild != null) 100000 + ciBuild else 22
-        versionName = if (ciBuild != null) "3.1.$ciBuild" else "3.1.0"
+        versionCode = if (ciBuild != null) 100000 + ciBuild else 23
+        versionName = if (ciBuild != null) "3.2.$ciBuild" else "3.2.0"
     }
 
     signingConfigs {
@@ -48,5 +48,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
     implementation("androidx.media3:media3-exoplayer-dash:$media3Version")
     implementation("androidx.media3:media3-ui:$media3Version")
+    implementation("androidx.media3:media3-session:$media3Version")
+    testImplementation("junit:junit:4.13.2")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 }
