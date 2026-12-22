@@ -32,7 +32,7 @@ class NativeHubActivity : Activity() {
     private enum class Page(val title: String) {
         HOME("Startseite"), MOVIES("Filme"), SERIES("Serien"),
         ANIME("Anime"), LIVE("Live TV"), SEARCH("Suche"),
-        WATCHLIST("Meine Liste"), RECENT("Weiterschauen"), SOURCES("Meine Quellen"), WEB("Webquellen")
+        WATCHLIST("Meine Liste"), RECENT("Weiterschauen"), SOURCES("Meine Quellen"), WEB("Portale")
     }
     private val tmdb by lazy { TmdbClient(this) }
     private val watch by lazy { WatchStateStore(this) }
@@ -57,6 +57,7 @@ class NativeHubActivity : Activity() {
     private lateinit var heading: TextView
     private lateinit var focusLabel: TextView
     private var feedItems = emptyList<PublicFeedEntry>()
+    private var feedRequestId = 0
     private var recentById: Map<String, WatchEntry> = emptyMap()
     /** Return to the same movie after closing a detail screen with the Back key. */
     private var returnFocusTag: String? = null
@@ -80,8 +81,9 @@ class NativeHubActivity : Activity() {
     }
 
     private fun loadFeeds(force: Boolean) {
+        val request = ++feedRequestId
         PublicFeedAdapter.refresh(this, force) { entries, _ ->
-            if (isDestroyed || isFinishing) return@refresh
+            if (isDestroyed || isFinishing || request != feedRequestId) return@refresh
             if (feedItems != entries) {
                 feedItems = entries
                 if (sourcePickerVisible) return@refresh
@@ -117,7 +119,7 @@ class NativeHubActivity : Activity() {
     private fun rememberFocusedCard() {
         val identifier = currentFocus?.tag as? String ?: return
         if (identifier.startsWith("tmdb:") || identifier.startsWith("native:") ||
-            identifier.startsWith("nav:") || identifier.startsWith("hero:")) {
+            identifier.startsWith("nav:") || identifier.startsWith("hero:") || identifier.startsWith("portal:")) {
             returnFocusTag = identifier
         }
     }
@@ -205,7 +207,7 @@ class NativeHubActivity : Activity() {
             Page.WATCHLIST to "♡   Meine Liste",
             Page.RECENT to "↺   Weiterschauen",
             Page.SOURCES to "◉   Meine Quellen",
-            Page.WEB to "↗   Webseiten"
+            Page.WEB to "◉   Portale"
         )
         var selectedButton: TextView? = null
         labels.forEachIndexed { index, (screen, label) ->
@@ -221,7 +223,7 @@ class NativeHubActivity : Activity() {
         side.addView(Ui.navButton(this, "⚙   Einstellungen", false) {
             startActivity(Intent(this, MainActivity::class.java).putExtra("native_entry", true))
         }, Ui.lp(-1, dp(40)))
-        side.addView(Ui.text(this, "Version 3.3", 11f, Ui.MUTED), Ui.lp(-1, dp(22)))
+        side.addView(Ui.text(this, "Version 3.4", 11f, Ui.MUTED), Ui.lp(-1, dp(22)))
 
         val right = Ui.vertical(this).apply {
             setPadding(dp(21), dp(9), dp(20), 0)
@@ -659,8 +661,8 @@ class NativeHubActivity : Activity() {
         }
         tile("TMDB", if (tmdb.hasCredential()) "Metadaten verbunden" else "Noch kein API-Zugang",
             "TMDB Zugang einrichten") { keyDialog() }
-        tile("Webseiten", "Lesezeichen und öffentliche Vorschaubilder, keine garantierte Wiedergabe.",
-            "Webquellen öffnen") { showPage(Page.WEB) }
+        tile("Portal-Kataloge", "Einzelne Portalansichten, verknüpfte Feeds und Webvorschauen.",
+            "Portale öffnen") { showPage(Page.WEB) }
         tile("App & Updates", "Offizielle StreamHUB-Updates und weitere Einstellungen",
             "Weitere Einstellungen") {
             startActivity(Intent(this, MainActivity::class.java).putExtra("native_entry", true))
@@ -679,52 +681,39 @@ class NativeHubActivity : Activity() {
     }
 
     private fun websites() {
-        section("Deine externen Dienste und Webseiten")
-        content.addView(Ui.button(this, "＋  Native RSS-/Atom-/JSON-Feeds verwalten", true) {
+        val list = sites.sites().sortedWith(compareByDescending<Site> { it.favorite }
+            .thenBy { it.section.ordinal }.thenBy { it.name })
+        val profiles = PublicFeedStore(this).profiles()
+        val linked = profiles.filter { it.enabled && it.siteId.isNotBlank() }.groupBy { it.siteId }
+        section("Deine Portal-Kataloge")
+        text(list.size.toString() + " Portale · " + linked.size + " mit aktivem Feed. " +
+            "Jedes Portal öffnet eine eigene native Katalogansicht. Ein Weblink allein ist kein bestätigter Stream.",
+            14f, Ui.SOFT, 50)
+        content.addView(Ui.button(this, "Native Feeds verwalten", true) {
             startActivity(Intent(this, PublicFeedActivity::class.java))
-        }, Ui.lp(dp(375), dp(52)).apply { bottomMargin = dp(14) })
+        }, Ui.lp(-1, dp(48)).apply { bottomMargin = dp(8) })
         if (feedItems.isNotEmpty()) {
-            section("Katalog aus deinen eingebundenen Feeds")
+            section("Titel aus verbundenen Feeds")
             feedRail(feedItems.take(24))
         }
-        text("Diese Quellen sind in StreamHUB verwaltet. Ihre Inhalte können nur " +
-            "bei geeigneten, zugänglichen Schnittstellen nativ angezeigt werden. " +
-            "Ein gespeicherter Webseiten-Link bestätigt keine Filmverfügbarkeit.",
-            14f, Ui.SOFT, 92)
-        val list = sites.sites().filter { SourceSearchRouter.validHomepage(it) != null }
-            .sortedWith(compareByDescending<Site> { it.favorite }
-                .thenBy { it.section.ordinal }.thenBy { it.name })
-        section("Öffentliche Cover-Vorschauen")
-        val previews = Ui.vertical(this)
-        content.addView(previews)
-        val already = list.flatMap { site ->
-            covers.cachedPreview(site)?.entries.orEmpty().map { site to it }
-        }.take(20)
-        if (already.isNotEmpty()) showWebPreviews(previews, already)
-        previews.addView(Ui.button(this, "↻  Webseiten-Vorschauen aktualisieren", true) {
-            fetchWebPreviews(previews, list.take(6))
-        }, Ui.lp(dp(315), dp(49)).apply { bottomMargin = dp(18) })
-        text("Cover stammen aus öffentlich sichtbaren Seiten-Metadaten; " +
-            "es findet keine automatische Stream-Extraktion statt.",
-            12f, Ui.MUTED, 69)
+        val already = list.flatMap { site -> covers.cachedPreview(site)?.entries.orEmpty().map { site to it } }.take(12)
+        if (already.isNotEmpty()) {
+            section("Öffentliche Vorschauen")
+            showWebPreviews(content, already)
+        }
+        val cols = if (compactTv) 3 else 4
         for (group in list.groupBy { it.section }) {
             section(group.key.label)
-            group.value.chunked(4).forEach { chunk ->
-                val row = Ui.horizontal(this).apply {
-                    clipChildren = false
-                    clipToPadding = false
-                }
+            group.value.chunked(cols).forEach { chunk ->
+                val row = Ui.horizontal(this).apply { clipChildren = false; clipToPadding = false }
                 chunk.forEach { site ->
-                    row.addView(webCard(site), LinearLayout.LayoutParams(0, dp(161), 1f)
+                    row.addView(webCard(site, linked[site.id].orEmpty().size), LinearLayout.LayoutParams(0, dp(138), 1f)
                         .apply { rightMargin = dp(12); bottomMargin = dp(12) })
                 }
-                repeat(4 - chunk.size) {
-                    row.addView(View(this),
-                        LinearLayout.LayoutParams(0, dp(161), 1f).apply {
-                            rightMargin = dp(12)
-                        })
+                repeat(cols - chunk.size) {
+                    row.addView(View(this), LinearLayout.LayoutParams(0, dp(138), 1f).apply { rightMargin = dp(12) })
                 }
-                content.addView(row, Ui.lp(-1, dp(177)))
+                content.addView(row, Ui.lp(-1, dp(155)))
             }
         }
     }
@@ -805,17 +794,14 @@ class NativeHubActivity : Activity() {
     }
 
     private fun openPreview(site: Site, preview: DiscoveredCover) {
-        sites.addVisit(site.name, preview.pageUrl)
-        startActivity(Intent(this, BrowserActivity::class.java).apply {
-            putExtra("name", preview.title.take(100))
-            putExtra("url", preview.pageUrl)
-            putExtra("site_id", site.id)
-        })
+        openPortal(site, preview.pageUrl)
     }
 
-    private fun webCard(site: Site): View {
+    private fun webCard(site: Site, activeFeeds: Int): View {
         val tile = FrameLayout(this).apply {
             background = Ui.bg(Ui.PANEL, 15f, context = this@NativeHubActivity)
+            clipToOutline = true
+            tag = "portal:" + site.id
         }
         tile.addView(CinematicArtwork(this, site.name, site.section.label),
             FrameLayout.LayoutParams(-1, -1))
@@ -824,27 +810,34 @@ class NativeHubActivity : Activity() {
                 intArrayOf(0x44101026, 0xF1080E1A.toInt()), 15f,
                 GradientDrawable.Orientation.TOP_BOTTOM)
         }, FrameLayout.LayoutParams(-1, -1))
-        val labels = Ui.vertical(this).apply {
-            setPadding(dp(13), dp(13), dp(12), dp(12))
+        val labels = Ui.vertical(this).apply { setPadding(dp(11), dp(10), dp(10), dp(10)) }
+        labels.addView(Ui.text(this, site.name, 16f, Ui.TEXT, true).apply {
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        }, Ui.lp(-1, -2))
+        val status = when {
+            activeFeeds > 0 -> "$activeFeeds Feed(s) aktiv"
+            SourceSearchRouter.validHomepage(site) == null -> "Adresse fehlt"
+            else -> "Webquelle · kein Feed"
         }
-        labels.addView(Ui.text(this, site.name, 19f, Ui.TEXT, true),
-            Ui.lp(-1, dp(60)))
-        labels.addView(Ui.text(this, "↗  WEBQUELLE", 12f, Ui.FOCUS, true),
-            Ui.lp(-1, dp(28)))
+        labels.addView(Ui.text(this, status, 11f, if (activeFeeds > 0) Ui.FOCUS else Ui.SOFT).apply {
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        }, Ui.lp(-1, dp(35)))
         tile.addView(labels, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         Ui.focusCard(tile, 15f)
         tile.setOnClickListener {
-            openBrowser(site)
+            returnFocusTag = tile.tag as String
+            openPortal(site)
         }
         return tile
     }
 
-    private fun openBrowser(site: Site) {
-        sites.addVisit(site.name, site.url)
-        startActivity(Intent(this, BrowserActivity::class.java).apply {
+    private fun openPortal(site: Site, previewUrl: String? = null, feedId: String? = null) {
+        startActivity(Intent(this, PortalCatalogActivity::class.java).apply {
             putExtra("site_id", site.id)
-            putExtra("name", site.name)
-            putExtra("url", site.url)
+            if (previewUrl != null) putExtra("preview_url", previewUrl)
+            if (feedId != null) putExtra("feed_id", feedId)
         })
     }
 
@@ -1002,6 +995,14 @@ class NativeHubActivity : Activity() {
     }
 
     private fun openFeedEntry(entry: PublicFeedEntry) {
+        val profile = PublicFeedStore(this).profiles().firstOrNull { it.id == entry.profileId && it.enabled }
+        if (profile == null) {
+            warn("Dieser Feed ist nicht mehr aktiv.")
+            loadFeeds(true)
+            return
+        }
+        val linkedSite = profile.siteId.takeIf { it.isNotBlank() }?.let { id -> sites.sites().firstOrNull { it.id == id } }
+        if (linkedSite != null) { openPortal(linkedSite, feedId = entry.id); return }
         val labels = if (entry.videoUrl.isBlank())
             arrayOf("↗ Original beim Anbieter öffnen")
         else arrayOf("▶ Video direkt in StreamHUB abspielen",
@@ -1015,6 +1016,7 @@ class NativeHubActivity : Activity() {
                     startActivity(Intent(this, LiveTvPlayerActivity::class.java).apply {
                         putExtra("direct_stream_url", entry.videoUrl)
                         putExtra("direct_stream_title", entry.title)
+                        putExtra("direct_stream_mime", entry.videoMime)
                         putExtra("direct_stream_is_live", false)
                         putExtra("direct_allow_http", false)
                         putExtra("history_id", "feed:" + entry.id)
@@ -1032,8 +1034,9 @@ class NativeHubActivity : Activity() {
 
     private fun feedMatches(name: String): List<PublicFeedEntry> {
         val target = NativeSourceIndex.normalized(name)
+        val activeIds = PublicFeedStore(this).profiles().filter { it.enabled }.map { it.id }.toSet()
         return feedItems.filter {
-            NativeSourceIndex.normalized(it.title) == target
+            it.profileId in activeIds && NativeSourceIndex.normalized(it.title) == target
         }.take(8)
     }
 
@@ -1376,7 +1379,7 @@ class NativeHubActivity : Activity() {
             directFeeds.forEach { entry ->
                 option("▶  " + entry.provider, "Öffentlich bereitgestellter Videolink") {
                     play(PlaybackOptions.Direct(entry.videoUrl, entry.title, kind,
-                        false, "feed:" + entry.id))
+                        false, "feed:" + entry.id, entry.videoMime))
                 }
             }
         }
@@ -1619,7 +1622,7 @@ class NativeHubActivity : Activity() {
     private sealed class PlaybackOptions {
         data class Direct(
             val url: String, val title: String, val kind: String,
-            val allowHttp: Boolean, val historyKey: String
+            val allowHttp: Boolean, val historyKey: String, val mime: String = ""
         ) : PlaybackOptions()
         data class Xtream(
             val account: XtreamSource,
@@ -1655,6 +1658,7 @@ class NativeHubActivity : Activity() {
         startActivity(Intent(this, LiveTvPlayerActivity::class.java).apply {
             putExtra("direct_stream_url", result.url)
             putExtra("direct_stream_title", result.title)
+            putExtra("direct_stream_mime", result.mime)
             putExtra("direct_stream_is_live", result.kind == "itv")
             putExtra("direct_allow_http", result.allowHttp)
             putExtra("history_id", result.historyKey)

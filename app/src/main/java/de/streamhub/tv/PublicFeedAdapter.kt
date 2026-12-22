@@ -21,26 +21,29 @@ import java.util.concurrent.Executors
  * Only explicit public feeds are read. No login scraping, DRM extraction or crawling.
  */
 internal data class PublicFeedProfile(
-    val id: String, val name: String, val url: String, val enabled: Boolean
+    val id: String, val name: String, val url: String, val enabled: Boolean,
+    val siteId: String = ""
 ) {
     fun json() = JSONObject().put("id", id).put("name", name)
-        .put("url", url).put("enabled", enabled)
+        .put("url", url).put("enabled", enabled).put("siteId", siteId)
 }
 
 internal data class PublicFeedEntry(
     val id: String, val title: String, val description: String,
     val pageUrl: String, val coverUrl: String, val videoUrl: String,
-    val provider: String
+    val provider: String,
+    val profileId: String = "",
+    val videoMime: String = ""
 )
 
 internal class PublicFeedStore(context: Context) {
     private val prefs = context.getSharedPreferences("streamhub_public_feeds_v3", Context.MODE_PRIVATE)
     fun profiles(): List<PublicFeedProfile> = runCatching {
         val a = JSONArray(prefs.getString("profiles", "[]") ?: "[]")
-        (0 until minOf(a.length(), 24)).mapNotNull { i ->
+        (0 until minOf(a.length(), 64)).mapNotNull { i ->
             a.optJSONObject(i)?.let {
                 PublicFeedProfile(it.optString("id"), it.optString("name"),
-                    it.optString("url"), it.optBoolean("enabled", true))
+                    it.optString("url"), it.optBoolean("enabled", true), it.optString("siteId"))
                     .takeIf { p -> p.id.isNotBlank() && p.url.isNotBlank() }
             }
         }
@@ -48,28 +51,38 @@ internal class PublicFeedStore(context: Context) {
 
     private fun save(items: List<PublicFeedProfile>) {
         val a = JSONArray()
-        items.take(24).forEach { a.put(it.json()) }
+        items.take(64).forEach { a.put(it.json()) }
         check(prefs.edit().putString("profiles", a.toString()).commit()) {
             "Feed-Konfiguration konnte nicht gespeichert werden."
         }
     }
 
-    fun upsert(name: String, url: String, editingId: String? = null) {
+    fun upsert(name: String, url: String, editingId: String? = null, siteId: String? = null) {
         val title = name.trim().take(60)
         require(title.length >= 2) { "Bitte einen Quellennamen eingeben." }
         require(PublicFeedAdapter.safeHttps(url)) {
             "Nur öffentliche HTTPS-Feed-Adressen sind erlaubt."
         }
         val current = profiles()
-        require(editingId != null || current.size < 24) {
-            "Maximal 24 Feeds. Bitte zuerst einen Eintrag entfernen."
+        require(editingId != null || current.size < 64) {
+            "Maximal 64 Feeds. Bitte zuerst einen Eintrag entfernen."
         }
+        val existing = current.firstOrNull { it.id == editingId }
         val candidate = PublicFeedProfile(editingId ?: UUID.randomUUID().toString(),
-            title, url.trim(), true)
-        require(current.none { it.id != editingId && it.url == candidate.url }) {
+            title, url.trim(), existing?.enabled ?: true, siteId ?: existing?.siteId.orEmpty())
+        require(current.none { it.id != editingId && it.url == candidate.url && it.siteId == candidate.siteId }) {
             "Feed-Adresse ist bereits gespeichert."
         }
         save(current.filterNot { it.id == editingId } + candidate)
+    }
+
+    fun linkToSite(id: String, siteId: String) {
+        require(siteId.isNotBlank())
+        val current = profiles()
+        val selected = current.firstOrNull { it.id == id && it.siteId.isBlank() }
+            ?: error("Dieser Feed ist nicht mehr frei zuordenbar.")
+        require(current.none { it.siteId == siteId && it.url == selected.url }) { "Feed ist bereits verbunden." }
+        save(current.map { if (it.id == id) it.copy(siteId = siteId) else it })
     }
 
     fun toggle(id: String) = save(profiles().map {
@@ -80,14 +93,15 @@ internal class PublicFeedStore(context: Context) {
 }
 
 internal object PublicFeedAdapter {
-    private val pool = Executors.newSingleThreadExecutor()
+    private val pool = Executors.newFixedThreadPool(3)
     private val ui = Handler(Looper.getMainLooper())
-    private var lastKey = ""
-    private var lastTimestamp = 0L
-    private var lastResult: Pair<List<PublicFeedEntry>, List<String>> =
-        emptyList<PublicFeedEntry>() to emptyList()
-    private var loading = false
-    private val callbacks = mutableListOf<(List<PublicFeedEntry>, List<String>) -> Unit>()
+    private data class FeedResult(
+        val entries: List<PublicFeedEntry>, val errors: List<String>, val time: Long
+    )
+    private val cache = LinkedHashMap<String, FeedResult>()
+    private val pending = mutableMapOf<String, MutableList<(List<PublicFeedEntry>, List<String>) -> Unit>>()
+    @Volatile private var lastGlobalEntries = emptyList<PublicFeedEntry>()
+    private var latestGlobalKey = ""
 
     /** Reject HTTP and obvious local/private endpoints before connecting. */
     fun safeHttps(value: String): Boolean = runCatching {
@@ -109,46 +123,60 @@ internal object PublicFeedAdapter {
             host.matches(Regex("[a-z0-9.-]+"))
     }.getOrDefault(false)
 
-    fun cached(): List<PublicFeedEntry> = lastResult.first
+    fun cached(): List<PublicFeedEntry> = lastGlobalEntries
 
     fun refresh(context: Context, force: Boolean = false,
+        done: (List<PublicFeedEntry>, List<String>) -> Unit) =
+        refreshScope(context, null, force, done)
+
+    fun refreshSite(context: Context, siteId: String, force: Boolean = false,
+        done: (List<PublicFeedEntry>, List<String>) -> Unit) =
+        refreshScope(context, siteId, force, done)
+
+    private fun refreshScope(context: Context, siteId: String?, force: Boolean,
         done: (List<PublicFeedEntry>, List<String>) -> Unit) {
-        val profiles = PublicFeedStore(context).profiles().filter { it.enabled }
-        val signature = profiles.joinToString("|") { it.id + it.url }
+        val profiles = PublicFeedStore(context).profiles().filter {
+            it.enabled && (siteId == null || PortalFeedPolicy.belongsTo(siteId, it.siteId))
+        }
+        // Scope and profile identity prevent stale results from one portal appearing in another.
+        val key = (siteId ?: "global") + "|" + profiles.joinToString("|") {
+            listOf(it.id, it.name, it.url, it.siteId).joinToString("\u0000")
+        }
         synchronized(this) {
-            if (!force && !loading && signature == lastKey &&
-                System.currentTimeMillis() - lastTimestamp in 0..(15L * 60L * 1000L)) {
-                val (entries, errors) = lastResult
-                ui.post { done(entries, errors) }
+            if (siteId == null) latestGlobalKey = key
+            val previous = cache[key]
+            if (!force && previous != null &&
+                System.currentTimeMillis() - previous.time in 0..(15L * 60L * 1000L)) {
+                if (siteId == null) lastGlobalEntries = previous.entries
+                ui.post { done(previous.entries, previous.errors) }
                 return
             }
-            callbacks.add(done)
-            if (loading) return
-            loading = true
+            pending[key]?.let { it.add(done); return }
+            pending[key] = mutableListOf(done)
         }
         pool.execute {
-            val entries = mutableListOf<PublicFeedEntry>()
             val errors = mutableListOf<String>()
-            profiles.take(12).forEach { profile ->
+            val batches = mutableListOf<List<PublicFeedEntry>>()
+            val cap = if (siteId == null) 24 else 12
+            profiles.take(cap).forEach { profile ->
                 runCatching { fetch(profile) }.fold(
-                    onSuccess = { entries.addAll(it) },
-                    onFailure = {
-                        errors.add(profile.name + ": " +
-                            (it.message ?: "Feed nicht erreichbar").take(80))
-                    })
+                    onSuccess = { batches.add(it) },
+                    onFailure = { errors.add(profile.name + " · Feed nicht erreichbar oder Format nicht unterstützt") }
+                )
             }
-            if (profiles.size > 12) errors.add("Nur die ersten 12 aktiven Feeds abgefragt.")
-            val outcome = entries.distinctBy { it.id }.take(360) to errors
+            if (profiles.size > cap) errors.add("Nur die ersten " + cap + " aktiven Feeds abgefragt. Einzelne Portale separat öffnen.")
+            // Round-robin so a large feed cannot occupy the entire global catalog.
+            val entries = (0 until 90).flatMap { row -> batches.mapNotNull { it.getOrNull(row) } }
+                .distinctBy { it.id }.take(if (siteId == null) 1200 else 540)
+            val outcome = FeedResult(entries, errors, System.currentTimeMillis())
             val waiting: List<(List<PublicFeedEntry>, List<String>) -> Unit>
             synchronized(this) {
-                lastResult = outcome
-                lastTimestamp = System.currentTimeMillis()
-                lastKey = signature
-                loading = false
-                waiting = callbacks.toList()
-                callbacks.clear()
+                cache[key] = outcome
+                while (cache.size > 24) cache.remove(cache.keys.first())
+                if (siteId == null && latestGlobalKey == key) lastGlobalEntries = outcome.entries
+                waiting = pending.remove(key).orEmpty().toList()
             }
-            ui.post { waiting.forEach { it(outcome.first, outcome.second) } }
+            ui.post { waiting.forEach { callback -> runCatching { callback(outcome.entries, outcome.errors) } } }
         }
     }
 
@@ -189,6 +217,7 @@ internal object PublicFeedAdapter {
         Jsoup.parse(text).text().replace(Regex("\\s+"), " ").trim().take(500)
 
     private fun url(raw: String, base: String): String {
+        if (raw.isBlank()) return ""
         val value = runCatching { URI(base).resolve(raw.trim()).toString() }
             .getOrDefault("")
         return value.take(2000).takeIf { safeHttps(it) } ?: ""
@@ -196,9 +225,7 @@ internal object PublicFeedAdapter {
 
     private fun validVideo(mime: String, link: String): Boolean {
         if (!safeHttps(link)) return false
-        val m = mime.lowercase()
-        return m.startsWith("video/") || m == "application/vnd.apple.mpegurl" ||
-            m == "application/x-mpegurl" || m == "application/dash+xml"
+        return PortalFeedPolicy.videoMime(mime) != null
     }
 
     private fun parseJson(profile: PublicFeedProfile, raw: String): List<PublicFeedEntry> {
@@ -216,11 +243,13 @@ internal object PublicFeedAdapter {
             if (name.length < 2 || link.isBlank()) return@mapNotNull null
             val attachments = obj.optJSONArray("attachments") ?: JSONArray()
             var playback = ""
+            var videoMime = ""
             for (a in 0 until minOf(attachments.length(), 6)) {
                 val entry = attachments.optJSONObject(a) ?: continue
                 val candidate = url(entry.optString("url"), profile.url)
                 if (validVideo(entry.optString("mime_type"), candidate)) {
                     playback = candidate
+                    videoMime = PortalFeedPolicy.videoMime(entry.optString("mime_type")).orEmpty()
                     break
                 }
             }
@@ -229,8 +258,23 @@ internal object PublicFeedAdapter {
                 sanitize(obj.optString("summary", obj.optString("content_text",
                     obj.optString("content_html")))), link,
                 url(obj.optString("image", obj.optString("banner_image")), profile.url),
-                playback, profile.name)
+                playback, profile.name, profile.id, videoMime)
         }
+    }
+
+    // Atom summaries may contain nested markup. Keep text bounded and consume the whole element.
+    private fun readText(parser: XmlPullParser): String {
+        val depth = parser.depth
+        val out = StringBuilder()
+        while (true) {
+            val event = parser.next()
+            if (event == XmlPullParser.END_DOCUMENT ||
+                (event == XmlPullParser.END_TAG && parser.depth == depth)) break
+            if (event == XmlPullParser.TEXT && out.length < 4000) {
+                out.append(parser.text.orEmpty().take(4000 - out.length))
+            }
+        }
+        return out.toString()
     }
 
     private fun parseXml(profile: PublicFeedProfile, raw: String): List<PublicFeedEntry> {
@@ -250,38 +294,48 @@ internal object PublicFeedAdapter {
         var link = ""
         var image = ""
         var video = ""
+        var videoMime = ""
         var element = ""
         var event = parser.eventType
+        var rootSeen = false
         while (event != XmlPullParser.END_DOCUMENT && out.size < 90) {
             val local = parser.name?.substringAfter(':').orEmpty()
             if (event == XmlPullParser.START_TAG) {
+                if (!rootSeen) {
+                    require(local.lowercase() in setOf("rss", "feed", "rdf")) { "Kein RSS-/Atom-Feed." }
+                    rootSeen = true
+                }
                 if (local == "item" || local == "entry") {
                     inside = true
                     element = local
-                    title = ""; desc = ""; id = ""; link = ""; image = ""; video = ""
+                    title = ""; desc = ""; id = ""; link = ""; image = ""; video = ""; videoMime = ""
                 } else if (inside) {
                     when (local) {
-                        "title" -> title = sanitize(parser.nextText())
-                        "description", "summary" -> desc = sanitize(parser.nextText())
-                        "guid", "id" -> id = parser.nextText().take(240)
+                        "title" -> title = sanitize(readText(parser))
+                        "description", "summary" -> desc = sanitize(readText(parser))
+                        "guid", "id" -> id = readText(parser).take(240)
                         "link" -> {
                             val href = parser.getAttributeValue(null, "href")
                             val rel = parser.getAttributeValue(null, "rel").orEmpty()
                             val mime = parser.getAttributeValue(null, "type").orEmpty()
                             if (href != null) {
                                 val resolved = url(href, profile.url)
-                                if (rel == "enclosure" && validVideo(mime, resolved))
+                                if (rel == "enclosure" && validVideo(mime, resolved)) {
                                     video = resolved
-                                else if (rel.isEmpty() || rel == "alternate") link = resolved
+                                    videoMime = PortalFeedPolicy.videoMime(mime).orEmpty()
+                                } else if (rel.isEmpty() || rel == "alternate") link = resolved
                             } else {
-                                link = url(parser.nextText(), profile.url)
+                                link = url(readText(parser), profile.url)
                             }
                         }
                         "enclosure", "content" -> {
                             val href = parser.getAttributeValue(null, "url")
                             val type = parser.getAttributeValue(null, "type").orEmpty()
                             val resolved = if (href == null) "" else url(href, profile.url)
-                            if (validVideo(type, resolved)) video = resolved
+                            if (validVideo(type, resolved)) {
+                                video = resolved
+                                videoMime = PortalFeedPolicy.videoMime(type).orEmpty()
+                            }
                         }
                         "thumbnail" -> {
                             val href = parser.getAttributeValue(null, "url").orEmpty()
@@ -294,7 +348,7 @@ internal object PublicFeedAdapter {
                 if (title.length >= 2 && link.isNotBlank()) {
                     out.add(PublicFeedEntry(profile.id + ":" +
                         id.ifBlank { link }.take(240), title.take(160), desc,
-                        link, image, video, profile.name))
+                        link, image, video, profile.name, profile.id, videoMime))
                 }
                 inside = false
             }
