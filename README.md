@@ -1,3 +1,19 @@
+# StreamHUB 4.0 – Entwicklungsstand
+
+**Nicht freigegeben.** 3.4.17 bleibt veröffentlicht. Keine Signierung oder Veröffentlichung dieses Entwicklungsbranches. Release-Workflow auf main verlangt eine explizite manuelle Freigabe.
+
+- Neuer nativer TV-Launcher mit Startseite, Filmen, Serien, Anime, Live-TV, lokaler globaler Katalogsuche, Favoriten und Einstellungen.
+- Bestehende autorisierte M3U-, Xtream-, aktive MAC/Stalker-, öffentliche RSS/Atom/JSON-Feeds mit expliziten Medienlinks sowie eigene Direktlinks werden aus den vorhandenen Speichern geladen. XMLTV-EPG zeigt aktuelle und folgende Sendungen für M3U-Kanäle mit übereinstimmender tvg-id direkt in der Live-TV-Ansicht und öffnet zusätzlich die bestehende vollständige EPG-Ansicht. Kein EPG für MAC/Xtream ohne eigenes dokumentiertes EPG-Format. Portalseiten ohne dokumentierte Medien-API bleiben separat, keine erfundenen Kataloge.
+- Plex: bis zu acht HTTPS-Serverprofile mit eigenem Zugriffstoken (Android Keystore AES-GCM). Dokumentierte Plex Media Server JSON-API: Bibliotheken, Titel, Folgen, authentifizierte Poster und Direct Play über Media3. Kein Plex-Cloud-Login, kein Transcoding, keine DRM-Umgehung. Zertifikat muss gültig sein. Kataloge sind bewusst begrenzt; Anime über entsprechend benannte Plex-Bibliotheken, TMDB-Entdeckung weiterhin über Altansicht.
+- App-ID, vorhandene Profile, lokale Journal-Daten und Signierkonfiguration bleiben unverändert. Kein Reset. Keine Signaturschlüssel im Repository.
+- TV-Fokus, reduzierte Kachelgrößen und Seitengrößen auf Low-RAM-Geräten. Physische Geräteprüfung und Wiedergabe mit eigenen autorisierten Zugängen stehen aus.
+- Automatisierte Unit-Tests über Android-CI; Debug-APK ist kein signiertes Produktionsupdate. Nicht die bestehende App deinstallieren, da dadurch ihre Profile verloren gehen können.
+- Rückfall: 3.4.17 bleibt verfügbar; Android erlaubt normalerweise keine direkte Installation einer älteren versionCode über eine neuere.
+
+Plex API: https://developer.plex.tv/
+
+---
+
 # StreamHUB 3.4 — Portal-Kataloge
 
 - Jeder vorkonfigurierte oder eigene Portal-Eintrag hat eine eigene native TV-Katalogansicht. Auch Einträge ohne Adresse bleiben sichtbar und können bearbeitet werden.

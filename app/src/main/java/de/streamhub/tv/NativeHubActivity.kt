@@ -68,8 +68,8 @@ class NativeHubActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
             WindowManager.LayoutParams.FLAG_FULLSCREEN)
-        showPage(Page.HOME)
-        updater.check(manual = false)
+        showPage(runCatching { Page.valueOf(intent.getStringExtra("initial_page").orEmpty()) }.getOrDefault(Page.HOME))
+        // 4.0 preview: no automatic update prompts from the legacy screens.
     }
 
     override fun onResume() {
