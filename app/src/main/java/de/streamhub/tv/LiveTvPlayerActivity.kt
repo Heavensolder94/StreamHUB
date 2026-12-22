@@ -11,6 +11,9 @@ import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.View
+import android.text.TextUtils
+import android.graphics.drawable.GradientDrawable
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -54,6 +57,11 @@ class LiveTvPlayerActivity : Activity() {
     private lateinit var view: PlayerView
     private lateinit var nowPlaying: TextView
     private lateinit var status: TextView
+    private lateinit var chrome: LinearLayout
+    private var keepStatusVisible = true
+    private var controlsVisible = true
+    private var revealKey = KeyEvent.KEYCODE_UNKNOWN
+    private lateinit var playerSettingsButton: TextView
     private val catalog by lazy { LiveTvCatalog(this) }
     private val watch by lazy { WatchStateStore(this) }
     private var historyId = ""
@@ -78,30 +86,7 @@ class LiveTvPlayerActivity : Activity() {
         historyId = intent.getStringExtra("history_id").orEmpty()
         historyKind = intent.getStringExtra("history_kind").orEmpty()
             .ifBlank { if (directIsLive) "itv" else "vod" }
-        val root = Ui.vertical(this).apply { setBackgroundColor(Color.BLACK) }
-        val header = Ui.horizontal(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(18), dp(8), dp(16), dp(7))
-            setBackgroundColor(0xFF10192A.toInt())
-        }
-        nowPlaying = Ui.text(this, "📺  LIVE TV", 22f, Ui.TEXT, true)
-        header.addView(nowPlaying, LinearLayout.LayoutParams(0, dp(52), 1f))
-        if (directUrl.isBlank()) {
-            header.addView(Ui.button(this, "‹  Sender", true) { switchChannel(-1) },
-                Ui.lp(dp(135), dp(49)).apply { rightMargin = dp(8) })
-            header.addView(Ui.button(this, "Sender  ›", true) { switchChannel(1) },
-                Ui.lp(dp(135), dp(49)).apply { rightMargin = dp(8) })
-        }
-        header.addView(Ui.button(this, "↻ Neu laden", true) {
-            player?.apply { prepare(); playWhenReady = true }
-        }, Ui.lp(dp(139), dp(49)).apply { rightMargin = dp(8) })
-        header.addView(Ui.button(this, "⚙ Player", true) { showSettings() },
-            Ui.lp(dp(110), dp(49)).apply { rightMargin = dp(8) })
-        header.addView(Ui.button(this, "✕ Zurück", true) { finish() },
-            Ui.lp(dp(135), dp(49)))
-        root.addView(header, Ui.lp(-1, dp(70)))
-
-        val container = FrameLayout(this)
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         view = PlayerView(this).apply {
             setBackgroundColor(Color.BLACK)
             useController = true
@@ -110,22 +95,117 @@ class LiveTvPlayerActivity : Activity() {
             setShowSubtitleButton(true)
             isFocusable = true
         }
-        container.addView(view, FrameLayout.LayoutParams(-1, -1))
-        root.addView(container, LinearLayout.LayoutParams(-1, 0, 1f))
-        status = Ui.text(this, "LIVE · Lade Sender …", 13f, Ui.SOFT).apply {
-            setPadding(dp(20), 0, dp(20), 0)
-            setBackgroundColor(0xFF10192A.toInt())
+        root.addView(view, FrameLayout.LayoutParams(-1, -1))
+
+        // Floating title and tools above the video; no permanent bars crop the picture.
+        chrome = Ui.vertical(this).apply {
+            setPadding(dp(20), dp(10), dp(20), dp(18))
+            background = Ui.gradient(this@LiveTvPlayerActivity,
+                intArrayOf(0xF0000000.toInt(), 0xD0000000.toInt(), 0x00000000),
+                0f, GradientDrawable.Orientation.TOP_BOTTOM)
+            clipChildren = false
         }
-        root.addView(status, Ui.lp(-1, dp(41)))
+        val header = Ui.horizontal(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+        }
+        nowPlaying = Ui.text(this, "StreamHUB", 23f, Ui.TEXT, true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        header.addView(nowPlaying, LinearLayout.LayoutParams(0, dp(44), 1f))
+        val close = Ui.button(this, "✕ Zurück", true) { finish() }.apply {
+            id = View.generateViewId()
+        }
+        val settings = Ui.button(this, "⚙ Player", true) { showSettings() }.apply {
+            id = View.generateViewId()
+        }
+        playerSettingsButton = settings
+        header.addView(settings, Ui.lp(dp(106), dp(42)).apply { rightMargin = dp(8) })
+        header.addView(close, Ui.lp(dp(98), dp(42)))
+        chrome.addView(header, Ui.lp(-1, dp(52)))
+        val tools = Ui.horizontal(this).apply { gravity = Gravity.CENTER_VERTICAL; clipChildren = false }
+        if (directUrl.isBlank()) {
+            tools.addView(Ui.button(this, "‹ Sender", true) { switchChannel(-1) },
+                Ui.lp(dp(112), dp(40)).apply { rightMargin = dp(8) })
+            tools.addView(Ui.button(this, "Sender ›", true) { switchChannel(1) },
+                Ui.lp(dp(112), dp(40)).apply { rightMargin = dp(8) })
+        }
+        tools.addView(Ui.button(this, "↻ Neu laden", true) {
+            player?.apply { prepare(); playWhenReady = true }
+        }, Ui.lp(dp(120), dp(40)))
+        chrome.addView(tools, Ui.lp(-1, dp(46)))
+        root.addView(chrome, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+
+        status = Ui.text(this, "Medien werden geladen …", 13f, Ui.TEXT).apply {
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            background = Ui.bg(0xD9151D26.toInt(), 9f, context = this@LiveTvPlayerActivity)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        root.addView(status, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+            leftMargin = dp(20)
+            rightMargin = dp(20)
+            topMargin = dp(114)
+        })
         setContentView(root)
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
+            controlsVisible = visibility == View.VISIBLE
+            // Return focus to the video when the floating tools time out.
+            if (!controlsVisible && chrome.hasFocus()) view.requestFocus()
+            updateChrome()
+        })
         view.requestFocus()
+        view.showController()
+    }
+
+    private fun updateChrome() {
+        chrome.visibility = if (controlsVisible) View.VISIBLE else View.GONE
+        status.visibility = if (controlsVisible || keepStatusVisible) View.VISIBLE else View.GONE
+    }
+
+    private fun playerStatus(message: String, persistent: Boolean = true) {
+        keepStatusVisible = persistent
+        status.text = message
+        updateChrome()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (revealKey != KeyEvent.KEYCODE_UNKNOWN && event.keyCode == revealKey) {
+            if (event.action == KeyEvent.ACTION_UP) revealKey = KeyEvent.KEYCODE_UNKNOWN
+            return true
+        }
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_MENU) {
+            view.showController()
+            showSettings()
+            return true
+        }
+        if (event.action == KeyEvent.ACTION_DOWN && !controlsVisible &&
+            event.keyCode in listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_DPAD_UP,
+                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_ENTER)) {
+            view.showController()
+            revealKey = event.keyCode
+            // The first remote press reveals controls, rather than activating a hidden button.
+            return true
+        }
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_UP &&
+            !chrome.hasFocus() && (currentFocus === view || currentFocus?.focusSearch(View.FOCUS_UP) == null)) {
+            view.showController()
+            if (playerSettingsButton.requestFocus()) return true
+        }
+        // Refresh the timeout during remote interaction with the floating tools.
+        if (event.action == KeyEvent.ACTION_DOWN && chrome.hasFocus()) view.showController()
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onStart() {
         super.onStart()
         channels = catalog.channels()
         if (directUrl.isBlank() && channels.isEmpty()) {
-            status.text = "Keine Sender eingerichtet."
+            playerStatus("Keine Sender eingerichtet.")
             return
         }
         val buffer = preset()
@@ -140,21 +220,23 @@ class LiveTvPlayerActivity : Activity() {
         handler.postDelayed(checkpoint, 15_000L)
         instance.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                status.text = "Stream nicht abspielbar: " + error.errorCodeName +
-                    ". Prüfe die Stream-Adresse oder Rechte."
+                playerStatus("Stream nicht abspielbar: " + error.errorCodeName +
+                    ". Prüfe die Stream-Adresse oder Rechte.")
+                view.showController()
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 when (playbackState) {
                     Player.STATE_READY -> {
                         reachedReady = true
-                        status.text = if (directUrl.isNotBlank() && !directIsLive)
-                            "▶ Video on Demand · " + buffer.label
-                        else "● LIVE · " + buffer.label
+                        playerStatus(if (directUrl.isNotBlank() && !directIsLive)
+                            "Video on Demand · " + buffer.label
+                        else "● LIVE · " + buffer.label, persistent = false)
                     }
-                    Player.STATE_BUFFERING -> status.text = "Puffere Medien …"
+                    Player.STATE_BUFFERING -> playerStatus("Puffere Medien …")
                     Player.STATE_ENDED -> {
                         persistProgress()
-                        status.text = "Wiedergabe beendet"
+                        playerStatus("Wiedergabe beendet")
+                        view.showController()
                     }
                 }
             }
@@ -163,7 +245,7 @@ class LiveTvPlayerActivity : Activity() {
             val acceptable = directUrl.startsWith("https://") ||
                 (allowDirectHttp && directUrl.startsWith("http://"))
             if (!acceptable || Uri.parse(directUrl).host.isNullOrBlank()) {
-                status.text = "Ungültiger oder nicht freigegebener Stream-Link."
+                playerStatus("Ungültiger oder nicht freigegebener Stream-Link.")
                 return
             }
             nowPlaying.text = "▶  " + directTitle.ifBlank { "IPTV Stream" }
@@ -176,20 +258,21 @@ class LiveTvPlayerActivity : Activity() {
 
     private fun play(channel: LiveChannel) {
         if (!LiveTvCatalog.validHttpsUrl(channel.url)) {
-            status.text = "Ungültige HTTPS-Stream-Adresse."
+            playerStatus("Ungültige HTTPS-Stream-Adresse.")
             return
         }
         currentChannelId = channel.id
         historyId = "m3u:" + channel.id
         historyKind = "itv"
         nowPlaying.text = "●  " + channel.name
-        status.text = "Sender wird geladen …"
+        playerStatus("Sender wird geladen …")
         playUri(channel.url)
     }
 
     private fun playUri(url: String) {
         reachedReady = false
         lastCheckpoint = -1L
+        playerStatus("Medien werden geladen …")
         val mediaUri = Uri.parse(url)
         val path = mediaUri.path.orEmpty().lowercase(java.util.Locale.ROOT)
         val item = MediaItem.Builder().setUri(mediaUri).apply {

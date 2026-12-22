@@ -24,13 +24,13 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * StreamHUB V2.9 native-first home.
+ * StreamHUB 3.3 native TV experience.
  * Browsing and source picking are Android TV-native; provider WebViews remain optional.
  * TMDB metadata is separate from confirmed provider playback eligibility.
  */
 class NativeHubActivity : Activity() {
     private enum class Page(val title: String) {
-        HOME("Deine Streamingwelt"), MOVIES("Filme"), SERIES("Serien"),
+        HOME("Startseite"), MOVIES("Filme"), SERIES("Serien"),
         ANIME("Anime"), LIVE("Live TV"), SEARCH("Suche"),
         WATCHLIST("Meine Liste"), RECENT("Weiterschauen"), SOURCES("Meine Quellen"), WEB("Webquellen")
     }
@@ -57,6 +57,7 @@ class NativeHubActivity : Activity() {
     private lateinit var heading: TextView
     private lateinit var focusLabel: TextView
     private var feedItems = emptyList<PublicFeedEntry>()
+    private var recentById: Map<String, WatchEntry> = emptyMap()
     /** Return to the same movie after closing a detail screen with the Back key. */
     private var returnFocusTag: String? = null
     private var detailPrimaryAction: View? = null
@@ -86,7 +87,7 @@ class NativeHubActivity : Activity() {
                 if (sourcePickerVisible) return@refresh
                 if (currentTitle == null && currentNative == null) {
                     rememberFocusedCard()
-                    showPage(page)
+                    showPage(page, keepLimit = true)
                 } else if (currentTitle != null) showDetail(currentTitle!!)
                 else currentNative?.let { showNativeDetail(it) }
             }
@@ -107,7 +108,7 @@ class NativeHubActivity : Activity() {
                 currentNative != null -> showNativeDetail(currentNative!!)
                 else -> {
                     rememberFocusedCard()
-                    showPage(page)
+                    showPage(page, keepLimit = true)
                 }
             }
         }
@@ -115,7 +116,8 @@ class NativeHubActivity : Activity() {
 
     private fun rememberFocusedCard() {
         val identifier = currentFocus?.tag as? String ?: return
-        if (identifier.startsWith("tmdb:") || identifier.startsWith("native:")) {
+        if (identifier.startsWith("tmdb:") || identifier.startsWith("native:") ||
+            identifier.startsWith("nav:") || identifier.startsWith("hero:")) {
             returnFocusTag = identifier
         }
     }
@@ -148,7 +150,7 @@ class NativeHubActivity : Activity() {
 
     private fun restoreCardFocus() {
         val tag = returnFocusTag ?: return
-        content.findViewWithTag<View>(tag)?.let { target ->
+        window.decorView.findViewWithTag<View>(tag)?.let { target ->
             returnFocusTag = null
             target.post {
                 if (!isFinishing && !isDestroyed && target.isAttachedToWindow) {
@@ -168,81 +170,86 @@ class NativeHubActivity : Activity() {
         }
     }
 
+    private val compactTv: Boolean get() = resources.configuration.screenHeightDp in 1..479
+
     private fun shell() {
-        val root = Ui.horizontal(this).apply { setBackgroundColor(Ui.BG) }
+        recentById = watch.recent(200).associateBy { it.id }
+        val root = Ui.horizontal(this).apply {
+            setBackgroundColor(Ui.BG)
+            clipChildren = false
+        }
         setContentView(root)
         val side = Ui.vertical(this).apply {
-            setPadding(dp(14), dp(21), dp(14), dp(16))
+            setPadding(dp(13), dp(14), dp(13), dp(12))
             background = Ui.gradient(this@NativeHubActivity,
-                intArrayOf(0xFF14263D.toInt(), 0xFF090E19.toInt()), 0f)
+                intArrayOf(0xFF17232B.toInt(), 0xFF0D131B.toInt()), 0f)
         }
-        root.addView(side, Ui.lp(dp(207), -1))
-        side.addView(Ui.text(this, "▶ STREAMHUB", 21f, Ui.TEXT, true),
-            Ui.lp(-1, dp(49)))
-        side.addView(Ui.text(this, "PREMIUM · V3.2", 10f, Ui.FOCUS, true),
-            Ui.lp(-1, dp(42)))
+        root.addView(side, Ui.lp(dp(if (compactTv) 158 else 184), -1))
+        side.addView(Ui.text(this, "STREAMHUB", if (compactTv) 17f else 20f, Ui.FOCUS, true),
+            Ui.lp(-1, dp(40)))
         val menu = ScrollView(this).apply {
             isFocusable = false
             isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
         }
-        val items = Ui.vertical(this)
+        val items = Ui.vertical(this).apply { clipChildren = false }
         menu.addView(items)
         side.addView(menu, LinearLayout.LayoutParams(-1, 0, 1f))
         val labels = listOf(
-            Page.HOME to "⌂  Startseite",
-            Page.MOVIES to "▣  Filme",
-            Page.SERIES to "▤  Serien",
-            Page.ANIME to "✦  Anime",
-            Page.LIVE to "📺  Live TV",
-            Page.SEARCH to "⌕  Suche",
-            Page.WATCHLIST to "♥  Meine Liste",
-            Page.RECENT to "↺  Weiterschauen",
-            Page.SOURCES to "◉  Meine Quellen",
-            Page.WEB to "↗  Webseiten"
+            Page.HOME to "⌂   Startseite",
+            Page.SEARCH to "⌕   Suche",
+            Page.MOVIES to "▣   Filme",
+            Page.SERIES to "▤   Serien",
+            Page.ANIME to "✦   Anime",
+            Page.LIVE to "●   Live TV",
+            Page.WATCHLIST to "♡   Meine Liste",
+            Page.RECENT to "↺   Weiterschauen",
+            Page.SOURCES to "◉   Meine Quellen",
+            Page.WEB to "↗   Webseiten"
         )
         var selectedButton: TextView? = null
-        labels.forEach { (screen, label) ->
-            val button = Ui.button(this, label, true) { showPage(screen) }
-            if (screen == page) {
-                button.setTextColor(Ui.FOCUS)
-                button.background = Ui.bg(0xFF1B3853.toInt(), 11f, Ui.FOCUS, this)
-                selectedButton = button
-            }
-            items.addView(button, Ui.lp(-1, dp(46)).apply {
-                bottomMargin = dp(7)
+        labels.forEachIndexed { index, (screen, label) ->
+            val button = Ui.navButton(this, label, screen == page) { showPage(screen) }
+            button.tag = "nav:" + screen.name
+            button.contentDescription = screen.title + if (screen == page) ", aktuelle Seite" else ""
+            if (screen == page) selectedButton = button
+            items.addView(button, Ui.lp(-1, dp(if (compactTv) 34 else 39)).apply {
+                topMargin = dp(if (index == 6 || index == 8) 8 else 1)
+                bottomMargin = dp(2)
             })
         }
-        side.addView(Ui.button(this, "⚙  Quellen & Setup", true) {
+        side.addView(Ui.navButton(this, "⚙   Einstellungen", false) {
             startActivity(Intent(this, MainActivity::class.java).putExtra("native_entry", true))
-        }, Ui.lp(-1, dp(45)))
-        side.addView(Ui.text(this, "Steuerkreuz · OK · Zurück", 10f, Ui.MUTED),
-            Ui.lp(-1, dp(36)))
+        }, Ui.lp(-1, dp(40)))
+        side.addView(Ui.text(this, "Version 3.3", 11f, Ui.MUTED), Ui.lp(-1, dp(22)))
 
         val right = Ui.vertical(this).apply {
-            setPadding(dp(26), dp(15), dp(21), 0)
+            setPadding(dp(21), dp(9), dp(20), 0)
             clipChildren = false
             clipToPadding = false
         }
         root.addView(right, LinearLayout.LayoutParams(0, -1, 1f))
-        val top = Ui.horizontal(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        heading = Ui.text(this, page.title, 27f, Ui.TEXT, true)
-        top.addView(heading, LinearLayout.LayoutParams(0, dp(55), 1f))
-        top.addView(Ui.button(this, "⌕ Suchen", true) { showPage(Page.SEARCH) },
-            Ui.lp(dp(129), dp(46)).apply { rightMargin = dp(9) })
+        val top = Ui.horizontal(this).apply { gravity = Gravity.CENTER_VERTICAL; clipChildren = false }
+        heading = Ui.text(this, page.title, 24f, Ui.TEXT, true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        top.addView(heading, LinearLayout.LayoutParams(0, dp(45), 1f))
+        top.addView(Ui.button(this, "⌕ Suche", true) { showPage(Page.SEARCH) },
+            Ui.lp(dp(if (compactTv) 79 else 100), dp(39)).apply { rightMargin = dp(8) })
         top.addView(Ui.button(this, "↻ Quellen", true) {
             reloadIndex(true)
             loadFeeds(true)
             Toast.makeText(this, "Aktualisiere verbundene Kataloge …",
                 Toast.LENGTH_SHORT).show()
-        }, Ui.lp(dp(128), dp(46)))
-        right.addView(top, Ui.lp(-1, dp(66)))
-        focusLabel = Ui.text(this,
-            "●  TV-MODUS  ·  Mit dem Steuerkreuz auswählen und OK drücken.",
-            12f, Ui.FOCUS, true)
-        focusLabel.setPadding(dp(14), 0, dp(14), 0)
-        focusLabel.background = Ui.bg(0xFF142B43.toInt(), 8f,
-            0xFF26577B.toInt(), this)
-        right.addView(focusLabel, Ui.lp(-1, dp(37)).apply { bottomMargin = dp(8) })
+        }, Ui.lp(dp(if (compactTv) 90 else 110), dp(39)))
+        right.addView(top, Ui.lp(-1, dp(52)))
+        focusLabel = Ui.text(this, " ", 12f, Ui.MUTED).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(4), 0, dp(4), 0)
+        }
+        right.addView(focusLabel, Ui.lp(-1, dp(24)))
         val pane = ScrollView(this).apply {
             isFocusable = false
             isFillViewport = true
@@ -251,7 +258,7 @@ class NativeHubActivity : Activity() {
             clipToPadding = false
         }
         content = Ui.vertical(this).apply {
-            setPadding(dp(4), dp(8), dp(13), dp(45))
+            setPadding(dp(5), dp(7), dp(7), dp(32))
             clipChildren = false
             clipToPadding = false
         }
@@ -261,153 +268,155 @@ class NativeHubActivity : Activity() {
     }
 
     private fun text(value: String, size: Float = 14f, color: Int = Ui.SOFT, height: Int = 55) {
-        content.addView(Ui.text(this, value, size, color), Ui.lp(-1, dp(height)))
+        content.addView(Ui.text(this, value, size, color).apply {
+            minHeight = dp(height)
+            setPadding(0, dp(4), 0, dp(4))
+        }, Ui.lp(-1, -2))
     }
 
     private fun section(value: String) {
-        content.addView(Ui.text(this, value, 22f, Ui.TEXT, true),
-            Ui.lp(-1, dp(57)).apply { topMargin = dp(7) })
+        content.addView(Ui.text(this, value, 21f, Ui.TEXT, true),
+            Ui.lp(-1, -2).apply { topMargin = dp(15); bottomMargin = dp(8) })
     }
 
-    private fun home() {
-        // Make the first playable catalog item the hero when one is configured.
-        // When no provider is connected, use a useful onboarding state instead
-        // of pretending that an arbitrary movie can be watched.
-        val featured = snapshot?.entries?.firstOrNull { it.kind == "vod" }
-            ?: snapshot?.entries?.firstOrNull { it.kind == "series" }
+    private fun nativeArt(item: NativeMediaSource): String =
+        listOf(item.mac?.image.orEmpty(), item.xtream?.raw?.optString("cover").orEmpty(),
+            item.xtream?.raw?.optString("stream_icon").orEmpty(), item.m3u?.logo.orEmpty())
+            .firstOrNull { it.startsWith("https://") } ?: ""
+
+    /**
+     * Shared cinematic surface for the home and title details.
+     * Real configured artwork is optional; the local background is always available.
+     * Content height is measured rather than clipping long titles at a fixed height.
+     */
+    private fun cinemaHero(
+        name: String, metadata: String, summary: String, category: String,
+        artwork: ((ImageView) -> Unit)?,
+        primary: TextView, secondary: TextView?
+    ) {
         val hero = FrameLayout(this).apply {
-            background = Ui.bg(0xFF142336.toInt(), 20f,
-                context = this@NativeHubActivity)
+            background = Ui.bg(Ui.PANEL, 18f, context = this@NativeHubActivity)
             clipToOutline = true
+            minimumHeight = dp(if (compactTv) 252 else 310)
         }
-        hero.addView(CinematicArtwork(this,
-            featured?.title ?: "StreamHUB", "Filme", hero = true),
+        hero.addView(CinematicArtwork(this, name, category, hero = true),
             FrameLayout.LayoutParams(-1, -1))
-        val mediaArt = featured?.mac?.image.orEmpty().ifBlank {
-            featured?.xtream?.raw?.optString("cover").orEmpty().ifBlank {
-                featured?.xtream?.raw?.optString("stream_icon").orEmpty()
-            }
-        }
-        if (mediaArt.startsWith("https://")) {
-            val backdrop = ImageView(this).apply {
+        artwork?.let { load ->
+            val image = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
-            hero.addView(backdrop, FrameLayout.LayoutParams(-1, -1))
-            covers.loadInto(backdrop, mediaArt)
+            hero.addView(image, FrameLayout.LayoutParams(-1, -1))
+            load(image)
         }
         hero.addView(View(this).apply {
             background = Ui.gradient(this@NativeHubActivity,
-                intArrayOf(0xFA07101F.toInt(), 0xF0091930.toInt(), 0x33102340),
-                20f)
+                intArrayOf(0xFA0B1017.toInt(), 0xDA0B1017.toInt(), 0x600B1017, 0x100B1017),
+                18f)
         }, FrameLayout.LayoutParams(-1, -1))
-        val heroText = Ui.vertical(this).apply {
-            setPadding(dp(29), dp(19), dp(22), dp(13))
+        hero.addView(View(this).apply {
+            background = Ui.gradient(this@NativeHubActivity,
+                intArrayOf(0x000B1017, 0x000B1017, 0xE60B1017.toInt()),
+                0f, GradientDrawable.Orientation.TOP_BOTTOM)
+        }, FrameLayout.LayoutParams(-1, -1))
+        val body = Ui.vertical(this).apply {
+            minimumHeight = dp(if (compactTv) 252 else 310)
+            gravity = Gravity.BOTTOM
+            setPadding(dp(20), dp(22), dp(20), dp(18))
+            clipChildren = false
         }
-        heroText.addView(Ui.text(this,
-            if (featured == null) "STREAMHUB ORIGINAL · DEINE MEDIATHEK"
-            else "●  AUS DEINEN VERBUNDENEN QUELLEN  ·  " +
-                (if (featured.kind == "vod") "FILM" else "SERIE"),
-            12f, Ui.FOCUS, true), Ui.lp(-1, dp(32)))
-        val title = Ui.text(this,
-            featured?.title ?: "Filme. Serien.\nEine App.", 36f, Ui.TEXT, true).apply {
+        val headlineRow = Ui.horizontal(this)
+        val headline = Ui.vertical(this)
+        headline.addView(Ui.text(this, metadata, 13f, Ui.FOCUS, true).apply {
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
-        }
-        heroText.addView(title, Ui.lp(-1, dp(103)))
-        val subline = when {
-            featured != null -> featured.provider +
-                "  ·  Quelle auswählen und im StreamHUB-Player öffnen"
-            snapshot == null -> "Wir verbinden deine Mediathek mit deinen IPTV-Quellen."
-            else -> "Entdecke Inhalte oder verbinde deine eigenen Anbieter."
-        }
-        heroText.addView(Ui.text(this, subline, 15f, Ui.SOFT).apply {
+        }, Ui.lp(-1, -2))
+        headline.addView(Ui.text(this, name, if (compactTv) 28f else 37f, Ui.TEXT, true).apply {
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
-        }, Ui.lp(-1, dp(48)))
-        val actions = Ui.horizontal(this)
-        val primary = Ui.button(this,
-            if (featured != null) "▶  QUELLE WÄHLEN" else "▶  FILME ENTDECKEN", true) {
+        }, Ui.lp(-1, -2).apply { topMargin = dp(5); bottomMargin = dp(6) })
+        if (summary.isNotBlank()) {
+            headline.addView(Ui.text(this, summary, if (compactTv) 14f else 15f, Ui.SOFT).apply {
+                maxLines = if (compactTv) 2 else 3
+                ellipsize = TextUtils.TruncateAt.END
+            }, Ui.lp(-1, -2))
+        }
+        headlineRow.addView(headline, LinearLayout.LayoutParams(0, -2, 0.72f))
+        headlineRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 0.28f))
+        body.addView(headlineRow, Ui.lp(-1, -2))
+        val actions = Ui.horizontal(this).apply { clipChildren = false }
+        actions.addView(primary, LinearLayout.LayoutParams(0, dp(50), 1f).apply {
+            rightMargin = dp(if (secondary == null) 0 else 10)
+        })
+        if (secondary != null) actions.addView(secondary, LinearLayout.LayoutParams(0, dp(50), 1f))
+        actions.addView(View(this), LinearLayout.LayoutParams(0, 1, if (secondary == null) 1f else 0.45f))
+        body.addView(actions, Ui.lp(-1, -2).apply { topMargin = dp(16) })
+        hero.addView(body, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        content.addView(hero, Ui.lp(-1, -2).apply { bottomMargin = dp(5) })
+    }
+
+    private fun home() {
+        val loaded = snapshot
+        val recent = watch.recent(12)
+        val featured = recent.firstNotNullOfOrNull { entry ->
+            loaded?.entries?.firstOrNull { it.key == entry.id && it.kind == "vod" && it.playable }
+        } ?: loaded?.entries?.firstOrNull { it.kind == "vod" && it.playable }
+            ?: loaded?.entries?.firstOrNull { it.kind == "series" && it.playable }
+        val resume = featured?.let { watch.get(it.key) }?.positionMs ?: 0L
+        val primary = Ui.primaryButton(this, if (featured == null) "Filme entdecken"
+            else if (resume > 10_000L) "▶ Weiterschauen" else "▶ Ansehen") {
             if (featured == null) showPage(Page.MOVIES)
             else {
-                returnFocusTag = "native:" + featured.key
+                returnFocusTag = "hero:primary"
                 showNativeDetail(featured)
             }
-        }
-        actions.addView(primary, Ui.lp(dp(209), dp(53)).apply {
-            rightMargin = dp(12)
-        })
-        actions.addView(Ui.button(this,
-            if (featured != null) "♥  MERKEN" else "＋  QUELLEN VERBINDEN", true) {
-            if (featured == null) {
-                showPage(Page.SOURCES)
-            } else {
-                val marked = watch.setFavorite(
-                    featured.key, featured.title, featured.kind)
-                Toast.makeText(this,
-                    if (marked) "In Meine Liste gespeichert" else "Aus Meine Liste entfernt",
-                    Toast.LENGTH_SHORT).show()
+        }.apply { tag = "hero:primary" }
+        val secondary = Ui.button(this, if (featured == null) "Quellen verbinden" else
+            if (watch.get(featured.key)?.favorite == true) "♥ Gemerkt" else "♡ Merken") {
+            if (featured == null) showPage(Page.SOURCES)
+            else {
+                watch.setFavorite(featured.key, featured.title, featured.kind)
+                returnFocusTag = "hero:secondary"
+                showPage(Page.HOME, keepLimit = true)
             }
-        }, Ui.lp(dp(225), dp(53)).apply { rightMargin = dp(12) })
-        actions.addView(Ui.button(this, "⌕  SUCHE", true) {
-            showPage(Page.SEARCH)
-        }, Ui.lp(dp(127), dp(53)))
-        heroText.addView(actions, Ui.lp(-1, dp(61)))
-        hero.addView(heroText, FrameLayout.LayoutParams(-1, -1))
-        content.addView(hero, Ui.lp(-1, dp(293)).apply {
-            bottomMargin = dp(13)
-        })
-        val loaded = snapshot
-        val films = loaded?.entries?.count { it.kind == "vod" } ?: 0
-        val series = loaded?.entries?.count { it.kind == "series" } ?: 0
-        val channels = loaded?.entries?.count { it.kind == "itv" } ?: 0
-        text(if (loaded == null)
-            "◌  Lade deine verbundenen Quellen …"
-        else "●  DEINE KATALOGE      " + films + " Filme   ·   " +
-            series + " Serien   ·   " + channels + " TV-Sender",
-            12f, Ui.FOCUS, 40)
+        }.apply { tag = "hero:secondary" }
+        val url = featured?.let(::nativeArt).orEmpty()
+        cinemaHero(
+            featured?.title ?: "Deine Mediathek",
+            featured?.let { (if (it.kind == "series") "Serie" else "Film") + " · " + it.provider }
+                ?: "Filme · Serien · Live TV",
+            if (featured != null) "Direkt aus deinen verbundenen Quellen."
+            else "Entdecke Titel oder verbinde deine eigenen Medienanbieter.",
+            if (featured?.kind == "series") "Serien" else "Filme",
+            if (url.isNotBlank()) ({ image: ImageView -> covers.loadInto(image, url) }) else null,
+            primary, secondary
+        )
+        if (loaded == null) focusLabel.text = "Medienquellen werden geladen …"
+        else focusLabel.text = "${loaded.byKind("vod").size} Filme · ${loaded.byKind("series").size} Serien · ${loaded.byKind("itv").size} Sender"
 
-        val saved = watch.recent(8)
-        if (saved.isNotEmpty()) {
-            section("Weitersehen")
-            val grouped = saved.mapNotNull { entry ->
-                loaded?.entries?.firstOrNull { it.key == entry.id }
-            }
-            if (grouped.isNotEmpty()) nativeRail(grouped, 8)
-            else text("Deinen letzten Titel findest du über »Weiterschauen«.", 13f)
+        val grouped = recent.mapNotNull { entry ->
+            loaded?.entries?.firstOrNull { it.key == entry.id && it.kind != "itv" }
+        }.take(8)
+        if (grouped.isNotEmpty()) {
+            section("Weiterschauen")
+            nativeRail(grouped, 8)
         }
         sourcesShelf()
         if (tmdb.hasCredential()) {
             tmdbShelf("Filme entdecken", "/movie/popular", "movie")
-            tmdbShelf("Serien für dich", "/tv/popular", "tv")
+            tmdbShelf("Serien entdecken", "/tv/popular", "tv")
             tmdbShelf("Anime entdecken", "/discover/tv", "tv",
                 mapOf("with_genres" to "16", "with_original_language" to "ja",
                     "sort_by" to "popularity.desc", "include_adult" to "false"))
         } else tmdbKeyNotice()
 
         if (feedItems.isNotEmpty()) {
-            section("Weitere Inhalte aus deinen Feeds")
+            section("Aus deinen Feeds")
             feedRail(feedItems.take(12))
         }
-        val previews = sites.sites().asSequence()
-            .filter { SourceSearchRouter.validHomepage(it) != null }
-            .flatMap { site ->
-                covers.cachedPreview(site)?.entries.orEmpty().asSequence()
-                    .map { site to it }
-            }.take(8).toList()
-        if (previews.isNotEmpty()) {
-            section("Vorschau externer Anbieter")
-            val host = Ui.vertical(this)
-            content.addView(host)
-            showWebPreviews(host, previews)
-        }
-        text("TMDB liefert Metadaten und Poster. Film-Verfügbarkeit und " +
-            "Wiedergabe hängen von deinen tatsächlichen Quellen ab.",
-            12f, Ui.MUTED, 64)
     }
 
     private fun sourcesShelf() {
-        section("Deine Streamingquellen")
         val snapshot = snapshot
         if (snapshot == null) {
             text("Lese deine konfigurierten IPTV-Kataloge …", 13f, Ui.MUTED)
@@ -420,16 +429,16 @@ class NativeHubActivity : Activity() {
             val films = uniqueOffers(snapshot.byKind("vod")).take(12)
             val series = uniqueOffers(snapshot.byKind("series")).take(12)
             if (films.isNotEmpty()) {
-                section("Filme deiner Anbieter")
+                section("Filme aus deiner Mediathek")
                 nativeRail(films, 12)
             }
             if (series.isNotEmpty()) {
-                section("Serien deiner Anbieter")
+                section("Serien aus deiner Mediathek")
                 nativeRail(series, 12)
             }
             val channels = snapshot.byKind("itv").take(12)
             if (channels.isNotEmpty()) {
-                section("Deine Live-TV-Sender")
+                section("Live TV")
                 nativeRail(channels, 12)
             }
         }
@@ -600,18 +609,32 @@ class NativeHubActivity : Activity() {
     private fun sourceDashboard() {
         val states = snapshot?.providers.orEmpty()
         section("Verbundene Medienquellen")
+        val cards = mutableListOf<View>()
         fun tile(title: String, description: String, button: String, action: () -> Unit) {
-            val card = Ui.vertical(this).apply {
-                setPadding(dp(18), dp(12), dp(18), dp(12))
+            val card = FrameLayout(this).apply {
                 background = Ui.bg(Ui.PANEL, 14f, Ui.BORDER, this@NativeHubActivity)
+                clipToOutline = true
+                contentDescription = "$title. $description. $button"
             }
-            card.addView(Ui.text(this, title, 22f, Ui.TEXT, true), Ui.lp(-1, dp(36)))
-            card.addView(Ui.text(this, description, 14f, Ui.SOFT).apply {
+            val column = Ui.vertical(this).apply {
+                setPadding(dp(15), dp(12), dp(15), dp(12))
+            }
+            column.addView(Ui.text(this, title, 19f, Ui.TEXT, true).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }, Ui.lp(-1, dp(33)))
+            column.addView(Ui.text(this, description, 13f, Ui.SOFT).apply {
+                maxLines = 3
+                ellipsize = TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(-1, 0, 1f))
+            column.addView(Ui.text(this, button + "  ›", 13f, Ui.FOCUS, true).apply {
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
-            }, Ui.lp(-1, dp(52)))
-            card.addView(Ui.button(this, button, true, action), Ui.lp(-1, dp(48)))
-            content.addView(card, Ui.lp(-1, -2).apply { bottomMargin = dp(12) })
+            }, Ui.lp(-1, dp(36)))
+            card.addView(column, FrameLayout.LayoutParams(-1, -1))
+            Ui.focusCard(card, 14f, 1.035f)
+            card.setOnClickListener { action() }
+            cards.add(card)
         }
         fun catalogStatus(id: String): String {
             val record = states.firstOrNull { it.id == id || it.id.startsWith(id + ":") }
@@ -641,6 +664,17 @@ class NativeHubActivity : Activity() {
         tile("App & Updates", "Offizielle StreamHUB-Updates und weitere Einstellungen",
             "Weitere Einstellungen") {
             startActivity(Intent(this, MainActivity::class.java).putExtra("native_entry", true))
+        }
+        val columns = if (resources.configuration.screenWidthDp >= 880) 2 else 1
+        cards.chunked(columns).forEach { group ->
+            val row = Ui.horizontal(this).apply { clipChildren = false; clipToPadding = false }
+            group.forEach { card ->
+                row.addView(card, LinearLayout.LayoutParams(0, dp(145), 1f).apply {
+                    rightMargin = dp(12)
+                })
+            }
+            repeat(columns - group.size) { row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
+            content.addView(row, Ui.lp(-1, dp(158)))
         }
     }
 
@@ -854,19 +888,19 @@ class NativeHubActivity : Activity() {
             clipChildren = false
         }
         titles.take(24).forEach { film ->
-            row.addView(tmdbCard(film), Ui.lp(dp(163), dp(246)).apply {
+            row.addView(tmdbCard(film), Ui.lp(dp(if (compactTv) 133 else 158), dp(if (compactTv) 195 else 235)).apply {
                 rightMargin = dp(15)
             })
         }
         scroll.addView(row)
-        host.addView(scroll, Ui.lp(-1, dp(283)))
+        host.addView(scroll, Ui.lp(-1, dp(if (compactTv) 226 else 266)))
         restoreCardFocus()
     }
 
     private fun tmdbCard(item: CatalogTitle): View {
         val card = FrameLayout(this).apply {
             background = Ui.bg(Ui.PANEL, 14f, context = this@NativeHubActivity)
-            clipToOutline = false
+            clipToOutline = true
         }
         card.addView(CinematicArtwork(this, item.name,
             if (item.kind == "tv") "Serien" else "Filme"),
@@ -879,7 +913,7 @@ class NativeHubActivity : Activity() {
         TmdbArtwork.load(poster, item.poster)
         card.addView(View(this).apply {
             background = Ui.gradient(this@NativeHubActivity,
-                intArrayOf(0x080A1020, 0x6608101D, 0xF2090E18.toInt()),
+                intArrayOf(0x000B1017, 0x190B1017, 0xF50B1017.toInt()),
                 14f, GradientDrawable.Orientation.TOP_BOTTOM)
         }, FrameLayout.LayoutParams(-1, -1))
         val text = Ui.vertical(this).apply {
@@ -893,10 +927,10 @@ class NativeHubActivity : Activity() {
             11f, Ui.SOFT), Ui.lp(-1, dp(24)))
         card.addView(text, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         card.tag = "tmdb:" + item.identity
-        Ui.focusCard(card, 14f, 1.085f) { focused ->
+        Ui.focusCard(card, 14f, 1.055f) { focused ->
             if (focused && ::focusLabel.isInitialized) {
-                focusLabel.text = "●  AUSGEWÄHLT: " + item.name.take(57) +
-                    "  ·  Filmdetails mit OK öffnen"
+                focusLabel.text = "" + item.name.take(57) +
+                    ""
             }
         }
         card.setOnClickListener {
@@ -952,9 +986,9 @@ class NativeHubActivity : Activity() {
                 ellipsize = TextUtils.TruncateAt.END
             }, Ui.lp(-1, dp(25)))
             card.addView(data, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-            Ui.focusCard(card, 15f, 1.085f) { focus ->
+            Ui.focusCard(card, 15f, 1.055f) { focus ->
                 if (focus && ::focusLabel.isInitialized) {
-                    focusLabel.text = "●  AUSGEWÄHLT: " + entry.title.take(56) +
+                    focusLabel.text = "" + entry.title.take(56) +
                         " · " + entry.provider + " · OK für Details"
                 }
             }
@@ -1032,8 +1066,8 @@ class NativeHubActivity : Activity() {
             clipChildren = false
         }
         val isLive = items.firstOrNull()?.kind == "itv"
-        val tileHeight = if (isLive) 166 else 233
-        val tileWidth = if (isLive) 220 else 166
+        val tileHeight = if (isLive) 128 else if (compactTv) 195 else 235
+        val tileWidth = if (isLive) 210 else if (compactTv) 133 else 158
         uniqueOffers(items).take(count).forEach { native ->
             row.addView(nativeCard(native), Ui.lp(dp(tileWidth), dp(tileHeight)).apply {
                 rightMargin = dp(15)
@@ -1047,7 +1081,7 @@ class NativeHubActivity : Activity() {
         val distinct = uniqueOffers(items)
         val visible = distinct.take(maxCount)
         visible.chunked(4).forEach { four ->
-            val tileHeight = if (four.firstOrNull()?.kind == "itv") 166 else 226
+            val tileHeight = if (four.firstOrNull()?.kind == "itv") 128 else if (compactTv) 190 else 230
             val row = Ui.horizontal(this).apply {
                 clipToPadding = false
                 clipChildren = false
@@ -1078,41 +1112,43 @@ class NativeHubActivity : Activity() {
     private fun nativeCard(item: NativeMediaSource): View {
         val card = FrameLayout(this).apply {
             background = Ui.bg(Ui.PANEL, 14f, context = this@NativeHubActivity)
+            clipToOutline = true
         }
         card.addView(CinematicArtwork(this, item.title,
             if (item.kind == "series") "Serien" else if (item.kind == "itv") "Home" else "Filme"),
             FrameLayout.LayoutParams(-1, -1))
         card.addView(View(this).apply {
             background = Ui.gradient(this@NativeHubActivity,
-                intArrayOf(0x300B1423, 0xC5090E1B.toInt()),
+                intArrayOf(0x000B1017, 0x150B1017, 0xF50B1017.toInt()),
                 14f, GradientDrawable.Orientation.TOP_BOTTOM)
         }, FrameLayout.LayoutParams(-1, -1))
         val label = Ui.vertical(this).apply {
             setPadding(dp(12), dp(8), dp(10), dp(12))
         }
-        label.addView(Ui.text(this,
-            when (item.kind) {
-                "itv" -> "● LIVE TV"
-                "series" -> "▤ SERIE"
-                else -> "▶ FILM"
-            }, 11f, Ui.FOCUS, true), Ui.lp(-1, dp(29)))
         label.addView(Ui.text(this, item.title, 17f, Ui.TEXT, true).apply {
-            maxLines = 3
+            maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
-        }, Ui.lp(-1, dp(69)))
+        }, Ui.lp(-1, -2).apply { bottomMargin = dp(4) })
         val sourceCount = snapshot?.lookup(item.kind, item.title)?.size ?: 1
         label.addView(Ui.text(this,
-            if (sourceCount > 1) sourceCount.toString() + " QUELLEN"
-            else item.provider, 11f, Ui.FOCUS, true).apply {
+            if (sourceCount > 1) "$sourceCount Quellen" else item.provider, 12f, Ui.SOFT).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }, Ui.lp(-1, dp(24)))
-        card.addView(label, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-        val mediaArt = item.mac?.image.orEmpty().ifBlank {
-            item.xtream?.raw?.optString("stream_icon").orEmpty().ifBlank {
-                item.xtream?.raw?.optString("cover").orEmpty()
+        val progress = recentById[item.key]
+        if (item.kind != "itv" && progress != null && progress.durationMs > 0L && progress.positionMs > 0L) {
+            val fraction = (progress.positionMs.toDouble() / progress.durationMs).coerceIn(0.0, 1.0).toFloat()
+            val track = Ui.horizontal(this).apply {
+                background = Ui.bg(0xFF404B55.toInt(), 3f, context = this@NativeHubActivity)
+                clipToOutline = true
             }
+            track.addView(View(this).apply { setBackgroundColor(Ui.FOCUS) },
+                LinearLayout.LayoutParams(0, -1, fraction))
+            track.addView(View(this), LinearLayout.LayoutParams(0, -1, 1f - fraction))
+            label.addView(track, Ui.lp(-1, dp(4)).apply { topMargin = dp(6) })
         }
+        card.addView(label, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        val mediaArt = nativeArt(item)
         if (mediaArt.startsWith("https://")) {
             val image = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
@@ -1121,11 +1157,11 @@ class NativeHubActivity : Activity() {
             covers.loadInto(image, mediaArt)
         }
         card.tag = "native:" + item.key
-        Ui.focusCard(card, 14f, 1.085f) { focused ->
+        Ui.focusCard(card, 14f, 1.055f) { focused ->
             if (focused && ::focusLabel.isInitialized) {
                 val count = snapshot?.lookup(item.kind, item.title)?.size ?: 1
-                focusLabel.text = "●  AUSGEWÄHLT: " + item.title.take(52) +
-                    "  ·  " + count + " Quelle(n)  ·  OK für Details"
+                focusLabel.text = "" + item.title.take(52) +
+                    "  ·  " + count + " Quelle(n)"
             }
         }
         card.setOnClickListener {
@@ -1142,39 +1178,36 @@ class NativeHubActivity : Activity() {
         nativeDetailVisible = true
         generation++
         shell()
-        heading.text = item.title
-        section("In deinem Katalog · " + item.provider)
+        heading.text = if (item.kind == "itv") "Senderdetails" else "Titeldetails"
         val kind = when (item.kind) {
-            "itv" -> "LIVE-TV-SENDER"
-            "series" -> "SERIE"
-            else -> "FILM"
+            "itv" -> "Live TV"
+            "series" -> "Serie"
+            else -> "Film"
         }
-        text(kind + " · Native Quellenwahl in StreamHUB", 15f, Ui.FOCUS, 43)
-        val matches = snapshot?.lookup(item.kind, item.title).orEmpty()
-            .ifEmpty { listOf(item) }
-        text(matches.size.toString() + " Katalogeintrag/Einträge mit diesem Titel. " +
-            "Die tatsächliche Abspielbarkeit hängt von deinem Anbieter ab.",
-            14f, Ui.SOFT, 76)
-        val primary = Ui.button(this, "▶  ÜBER MEINE QUELLEN ABSPIELEN", true) {
+        val matches = snapshot?.lookup(item.kind, item.title).orEmpty().ifEmpty { listOf(item) }
+        val progress = watch.get(item.key)
+        val primary = Ui.primaryButton(this, if (item.kind != "itv" &&
+            (progress?.positionMs ?: 0L) > 10_000L) "▶ Weiterschauen" else "▶ Quelle wählen") {
             chooseMySource(item.kind, item.title)
         }
-        content.addView(primary, Ui.lp(dp(374), dp(62)).apply {
-            bottomMargin = dp(11)
-        })
+        val favorite = Ui.button(this, if (progress?.favorite == true) "♥ Gemerkt" else "♡ Merken") {
+            watch.setFavorite(item.key, item.title, item.kind)
+            showNativeDetail(item)
+        }
+        val art = nativeArt(item)
+        cinemaHero(item.title, kind + " · " + item.provider,
+            matches.size.toString() + " Katalogquelle(n). Wiedergabe abhängig vom Anbieter.",
+            if (item.kind == "series") "Serien" else "Filme",
+            if (art.isNotBlank()) ({ image: ImageView -> covers.loadInto(image, art) }) else null,
+            primary, favorite)
+        focusDetailAction(primary)
+        section("Weitere Optionen")
         content.addView(Ui.button(this, "＋ Weitere Quelle hinzufügen", true) {
             addDirectSourceDialog(item.kind, item.title)
-        }, Ui.lp(dp(294), dp(48)).apply { bottomMargin = dp(14) })
-        focusDetailAction(primary)
-        content.addView(Ui.button(this, if (watch.get(item.key)?.favorite == true)
-            "♥ Aus Merkliste entfernen" else "♡ In Merkliste speichern", true) {
-            val changed = watch.setFavorite(item.key, item.title, item.kind)
-            Toast.makeText(this, if (changed) "Gemerkt" else "Entfernt",
-                Toast.LENGTH_SHORT).show()
-            showNativeDetail(item)
-        }, Ui.lp(dp(275), dp(50)).apply { bottomMargin = dp(14) })
+        }, Ui.lp(-1, dp(48)).apply { bottomMargin = dp(8) })
         content.addView(Ui.button(this, "← Zurück zur Übersicht", true) {
             showPage(page)
-        }, Ui.lp(dp(260), dp(49)))
+        }, Ui.lp(-1, dp(48)))
         if (tmdb.hasCredential() && item.kind != "itv") {
             section("Metadaten ergänzen")
             text("TMDB-Zuordnung erfolgt nur bei einem eindeutigen, exakt " +
@@ -1207,65 +1240,33 @@ class NativeHubActivity : Activity() {
         nativeDetailVisible = true
         generation++
         shell()
-        heading.text = title.name
-        val hero = FrameLayout(this).apply {
-            background = Ui.bg(Ui.PANEL, 16f, context = this@NativeHubActivity)
-        }
-        hero.addView(CinematicArtwork(this, title.name, "Filme", hero = true),
-            FrameLayout.LayoutParams(-1, -1))
-        val backdrop = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-        }
-        hero.addView(backdrop, FrameLayout.LayoutParams(-1, -1))
-        TmdbArtwork.load(backdrop, title.backdrop, backdrop = true)
-        hero.addView(View(this).apply {
-            background = Ui.gradient(this@NativeHubActivity,
-                intArrayOf(0xF90A1020.toInt(), 0xCB101F33.toInt(), 0x440B1220),
-                16f)
-        }, FrameLayout.LayoutParams(-1, -1))
-        val details = Ui.vertical(this).apply {
-            setPadding(dp(24), dp(17), dp(16), dp(13))
-        }
-        details.addView(Ui.text(this,
-            if (title.kind == "movie") "STREAMHUB · FILM" else "STREAMHUB · SERIE",
-            12f, Ui.FOCUS, true), Ui.lp(-1, dp(29)))
-        details.addView(Ui.text(this, title.name, 33f, Ui.TEXT, true),
-            Ui.lp(-1, dp(85)))
-        details.addView(Ui.text(this,
-            title.year + " · ★ " +
-                "%.1f".format(java.util.Locale.GERMANY, title.rating) +
-                " / 10 · TMDB", 14f, Ui.SOFT), Ui.lp(-1, dp(33)))
-        hero.addView(details, FrameLayout.LayoutParams(-1, -1))
-        content.addView(hero, Ui.lp(-1, dp(205)))
-        text(title.summary.ifBlank { "Für diesen Titel ist keine Beschreibung vorhanden." },
-            15f, Ui.SOFT, 116)
-
+        heading.text = "Titeldetails"
         val kind = if (title.kind == "movie") "vod" else "series"
-        val matchingOffers = snapshot?.lookup(kind, title.name).orEmpty()
-        section("▶ Direkt über meine Quellen abspielen")
-        val primary = Ui.button(this, "▶  JETZT ANSEHEN · QUELLE WÄHLEN", true) {
-            chooseMySource(kind, title.name)
-        }
-        content.addView(primary, Ui.lp(dp(374), dp(62)).apply {
-            bottomMargin = dp(11)
-        })
-        val streamCount = matchingOffers.size +
+        val streamCount = snapshot?.lookup(kind, title.name).orEmpty().size +
             feedMatches(title.name).count { it.videoUrl.isNotBlank() } +
             directSources.forTitle(kind, title.name).size
-        text(if (streamCount > 0)
-            streamCount.toString() + " mögliche direkte Abspielquelle(n) in deinen Verbindungen. " +
-                "Die Zuordnung erfolgt nach Titel; Wiedergabe ist nicht garantiert."
-        else "Noch kein passender Stream im geladenen Katalog. Du kannst eine " +
-            "eigene Quelle hinzufügen oder weitere Anbieter durchsuchen.",
-            13f, Ui.SOFT, 81)
-        content.addView(Ui.button(this, "＋ Eigene Quelle hinzufügen", true) {
-            addDirectSourceDialog(kind, title.name)
-        }, Ui.lp(dp(288), dp(49)).apply { bottomMargin = dp(12) })
+        val primary = Ui.primaryButton(this, "▶ Quelle wählen") { chooseMySource(kind, title.name) }
+        val secondary = Ui.button(this, "＋ Quelle hinzufügen") { addDirectSourceDialog(kind, title.name) }
+        val rating = "%.1f".format(java.util.Locale.GERMANY, title.rating)
+        cinemaHero(title.name, listOf(if (title.kind == "movie") "Film" else "Serie",
+            title.year, "★ " + rating + "/10 · TMDB").filter { it.isNotBlank() }.joinToString(" · "),
+            if (streamCount > 0) "$streamCount mögliche Medienquellen in deinen Verbindungen."
+                else "Noch keine passende Direktquelle gefunden.",
+            if (title.kind == "movie") "Filme" else "Serien",
+            { image ->
+                if (title.backdrop.isNotBlank()) TmdbArtwork.load(image, title.backdrop, backdrop = true)
+                else TmdbArtwork.load(image, title.poster)
+            }, primary, secondary)
         focusDetailAction(primary)
+        section("Beschreibung")
+        text(title.summary.ifBlank { "Keine Beschreibung verfügbar." }, 15f, Ui.SOFT, 50)
+        text("TMDB liefert Metadaten; die Zuordnung nach Titel bestätigt keine Abspielbarkeit.",
+            12f, Ui.MUTED, 38)
+        section("Weitere Optionen")
         content.addView(Ui.button(this, "Weitere IPTV-Kataloge durchsuchen", true) {
             startActivity(Intent(this, UnifiedSearchActivity::class.java)
                 .putExtra("prefill_query", title.name))
-        }, Ui.lp(dp(306), dp(49)).apply { bottomMargin = dp(9) })
+        }, Ui.lp(-1, dp(49)).apply { bottomMargin = dp(9) })
         content.addView(Ui.button(this, "Webseiten manuell nach Titel durchsuchen", true) {
             startActivity(Intent(this, SourceDirectoryActivity::class.java).apply {
                 putExtra("title", title.name)
@@ -1273,13 +1274,11 @@ class NativeHubActivity : Activity() {
                 putExtra("year", title.year)
                 putExtra("tmdb_id", title.id)
             })
-        }, Ui.lp(dp(360), dp(49)).apply { bottomMargin = dp(10) })
+        }, Ui.lp(-1, dp(49)).apply { bottomMargin = dp(10) })
         content.addView(Ui.button(this, "⌂ Zurück zur Übersicht", true) {
             showPage(page)
-        }, Ui.lp(dp(249), dp(49)))
-        text("Filmdaten: TMDB. StreamHUB überprüft keine externen Webseiten " +
-            "automatisch auf Wiedergaberecht oder Verfügbarkeit.",
-            12f, Ui.MUTED, 77)
+        }, Ui.lp(-1, dp(49)))
+
     }
 
     /**
